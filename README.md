@@ -1,0 +1,155 @@
+# Mia
+
+A project manager for coding agents running in **isolated environments**. Each project has its own folder; you
+choose which host folders to import and which agent path to bind each one to. When a session starts, the folders are
+copied with **rsync** into the agent's volumes; when it ends you **review the commits** (with an editable message)
+**and the files**, and only what you approve goes back to the host.
+
+The harness is your choice (Claude Code, Codex, opencode, Aider or your own) and lives in a separate volume: you
+install, update or switch it without rebuilding the image. For each project you choose the network mode:
+**allowlist** or **open with domain logging**.
+
+```
+ HOST                                    │  "sandbox" NETWORK (internal, no Internet)
+                                         │
+ C:\projects\app ──rsync (start)──────▶  │  ┌──────────────────┐     ┌───────────────┐
+        ▲                                │  │ agent (user mia, │────▶│ proxy (Squid) │──▶ Internet
+        └──review + rsync (end)───────── │  │ UID 10001)       │     │ allowlist     │    (allowlist or
+                                         │  │ /workspace/app ◀─┼ vol │ or open+log   │     open, always
+ ~/.mia/projects/<p>  (config, state)    │  │ /opt/harness :ro │     └───────────────┘     logged)
+                                         │  └──────────────────┘
+```
+
+## Requirements
+
+- Docker Desktop (Windows/macOS) or Docker Engine with **Compose v2** (Linux).
+  If the PATH contains an old docker client without `docker compose`, Mia uses the Docker Desktop one;
+  alternatively set `MIA_DOCKER` to the path of the executable.
+- git on the host (to bring back the agent's commits).
+- JDK 21+ to run Mia. A newer JDK is fine for building.
+- A real terminal. Windows Terminal works in text mode; WezTerm, kitty and Ghostty show Billionaire's graphics.
+
+## Build
+
+Billionaire, the TUI library, is published on GitHub Packages, which requires a token even for reading. Put the
+credentials in `~/.gradle/gradle.properties`, **not in the repository**:
+
+```properties
+gh_user=<GitHub user>
+gh_token=<token with read:packages>
+```
+
+Then:
+
+```powershell
+./gradlew installDist
+```
+
+```powershell
+build/install/mia/bin/mia
+```
+
+Alternatively, with a local copy of the Billionaire sources: `./gradlew installDist -Pmia.billionaireDir=../billionaire`.
+
+## Usage
+
+`mia` opens the TUI:
+
+1. **New project.** The wizard asks for: name, folders to import (host → agent, `.git` handling, exclusions),
+   stacks (detected from the folders), harness, network, resources and an optional company repository mirror.
+2. **Harness → Install.** The harness is installed into the `mia-harness` volume by an ephemeral container that can
+   reach only the installation domains.
+3. **Start session.** Mia syncs to the agent (with any conflicts for you to resolve), then builds, starts and
+   verifies the sandbox. Finally it opens the harness in the terminal.
+4. When you exit the harness, Mia reopens the **review**:
+   - **commits**: accept, with an editable message, or reject or defer. As the author you can keep the agent or use
+     yourself with `Co-Authored-By`;
+   - uncommitted **files**: apply, discard, defer or, for conflicts, keep both versions (`<file>.agent`). "Executable"
+     files (build, CI, IDE, scripts) are highlighted;
+   - deletions must be confirmed separately.
+
+Direct commands: `mia start <p>`, `mia finish <p>`, `mia shell <p>`, `mia status <p>`, `mia regen <p>`,
+`mia list`, `mia doctor`.
+
+## How sync works
+
+- For each folder Mia keeps a **manifest** (file hashes at the last sync) and does a three-way comparison of the
+  base, the host and the agent.
+- **At start** only the files changed on the host reach the agent. Agent changes never brought back stay there;
+  files changed on both sides become conflicts, and you choose.
+- **At the end** only the files changed by the agent are proposed. With git, only uncommitted ones: the rest is
+  reviewed as commits.
+- **Git**: `.git` enters the agent, stripped of credential helpers, credentials in URLs, `fsmonitor`, hook paths,
+  filters and includes. `.git` never goes back to the host. Commits arrive as a **bundle** (data only) and are
+  applied with `cherry-pick` by the host's git. A non-active branch is updated in a temporary worktree, without
+  touching your working copy. If you have staged changes, Mia stops.
+- Whatever you defer stays pending in the agent and shows up again at the next finish.
+
+## Security: what is fixed
+
+These invariants are built into the generator and do not depend on configuration:
+
+- the agent is on an `internal` network and the proxy is the only way out, in both modes; the proxy exposes no
+  ports and always logs every request;
+- user `mia` with UID 10001, no sudo and no capabilities, with `no-new-privileges` and no `docker.sock`;
+- no host folder is mounted into the agent: volumes only. The generated configuration is not visible to the agent;
+- harness (`/opt/harness`) and harness policy (e.g. `/etc/claude-code/managed-settings.json`) are read-only;
+- the harness installer has its own network and proxy, limited to the installation domains, and cannot see the
+  project volumes. The npm or PyPI registry needed to install the harness does not end up in the agent's allowlist;
+- the sync helper runs without network and writes to the host only while applying approved changes;
+- typical secrets (`.env*`, keys, keystores, `.npmrc`, `.netrc`…) are excluded from sync and denied for reading by
+  the harness policy, where the harness supports it.
+
+The verification script (`/usr/local/lib/mia/verify-sandbox.sh`) checks all of this at every start. With the open
+network it also checks that requests end up in the log.
+
+## Network
+
+- **Allowlist**: only `CONNECT` on port 443 to the domains of the harness, of the chosen stacks and the ones you add.
+  For `github.com` and other upload-capable services Mia asks for explicit confirmation.
+- **Open with logging**: all HTTP and HTTPS traffic passes, on any port. The **domain report** shows what the agent
+  contacted (requests, bytes, denials) and lets you **promote** domains to the allowlist, so you can switch back to
+  allowlist mode knowing what is really needed.
+- In both modes, protocols that do not go through an HTTP proxy (git over ssh, raw TCP) do not work.
+
+## Harness
+
+The built-in YAML descriptors are in `src/main/resources/harnesses/`. To add one, put a file in
+`~/.mia/harnesses/<name>.yaml`:
+
+```yaml
+name: my-agent
+install:
+  method: binary            # npm | pip | binary | script
+  url: "https://example.com/my-agent-{version}-linux-x64"
+  sha256: { "1.4.2": "…" }  # required for binaries (or sha256Url)
+bin: [my-agent]
+installDomains: [example.com]
+runtimeDomains: [api.example.com]
+stateDir: /home/mia/.my-agent
+```
+
+## What Mia does NOT cover
+
+- **Data leaving towards allowed domains**: the proxy filters by domain name; it does not read HTTPS content.
+- **DNS**: if verification reports that DNS resolves external names, exfiltration via DNS queries is theoretically
+  possible.
+- **Shared kernel**: a container is not a VM. For truly untrusted input, run Mia in a dedicated VM.
+- **What you approve**: the sandbox protects you while the agent works. What you accept at the end of the session
+  lands on the host and may eventually be executed (build, CI): at that point, your review is the protection.
+
+## Layout
+
+```
+src/main/kotlin/mia/
+  Main.kt, Mia.kt        commands (Clikt) and services
+  tui/                   Billionaire screens
+  project/               project model and store (~/.mia/projects)
+  gen/                   generator for Dockerfile, compose, Squid, policies, verification
+  sync/                  manifest, three-way comparison, sync in/out, commit review
+  harness/               descriptors, installer, versions
+  stack/                 Java, Node, Python, Go, .NET
+  network/               proxy log and domain report
+  docker/, git/          docker compose, sync helper, host git
+src/main/resources/      templates, sync helper, harness descriptors
+```

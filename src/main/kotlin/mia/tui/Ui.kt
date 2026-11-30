@@ -1,0 +1,243 @@
+package mia.tui
+
+import dev.billionaire.App
+import dev.billionaire.button
+import dev.billionaire.core.Align
+import dev.billionaire.core.Insets
+import dev.billionaire.core.Theme
+import dev.billionaire.dialog
+import dev.billionaire.label
+import dev.billionaire.listView
+import dev.billionaire.render.ButtonVariant
+import dev.billionaire.row
+import dev.billionaire.statusBar
+import dev.billionaire.textArea
+import dev.billionaire.textField
+import dev.billionaire.widgets.Column
+import dev.billionaire.widgets.Dim
+import dev.billionaire.widgets.LabelStyle
+import dev.billionaire.widgets.StatusBar
+import dev.billionaire.widgets.TextArea
+import dev.billionaire.widgets.Widget
+import mia.Mia
+import mia.core.MiaException
+import mia.project.Project
+import mia.sync.Progress
+
+/** What to do when the TUI closes: Mia hands the terminal to an interactive process, then reopens the TUI. */
+sealed interface Exit {
+    data object Quit : Exit
+
+    /** Interactive harness (or shell); when it ends, the TUI reopens on [after]. */
+    data class Interactive(val project: Project, val command: List<String>, val after: Route) : Exit
+}
+
+/** Screen to (re)open the TUI on. */
+sealed interface Route {
+    data object Home : Route
+    data class ProjectDetail(val name: String) : Route
+    data class Review(val name: String) : Route
+}
+
+/** A screen: builds its own widget tree. */
+abstract class Screen(val ui: Ui) {
+    abstract val title: String
+    abstract fun build(): Widget
+    open fun onShow() {}
+    val app: App get() = ui.app
+    val mia: Mia get() = ui.mia
+}
+
+class Ui(val app: App, val mia: Mia) {
+    var exit: Exit = Exit.Quit
+    private val root = Column()
+    private val content = Column().apply { height = Dim.Fill() }
+    lateinit var status: StatusBar
+        private set
+    private val stack = ArrayList<Screen>()
+
+    fun rootWidget(first: Screen): Widget {
+        root.add(content)
+        status = root.statusBar {
+            item("Ctrl+Q", "Quit") { quit() }
+            item("Esc", "Back") { back() }
+        }
+        app.shortcut("Ctrl+Q", "Quit") { quit() }
+        push(first)
+        return root
+    }
+
+    fun quit(exit: Exit = Exit.Quit) {
+        this.exit = exit
+        app.quit()
+    }
+
+    fun push(s: Screen) {
+        stack += s
+        show(s)
+    }
+
+    /** Replaces the current screen (Back will not return to it). */
+    fun replace(s: Screen) {
+        if (stack.isNotEmpty()) stack.removeAt(stack.size - 1)
+        push(s)
+    }
+
+    fun back() {
+        if (app.dialogOpen) return
+        if (stack.size <= 1) return
+        stack.removeAt(stack.size - 1)
+        show(stack.last())
+    }
+
+    fun hasProjectScreen(): Boolean = stack.any { it is ProjectScreen }
+
+    fun backTo(predicate: (Screen) -> Boolean) {
+        while (stack.size > 1 && !predicate(stack.last())) stack.removeAt(stack.size - 1)
+        show(stack.last())
+    }
+
+    private fun show(s: Screen) {
+        content.clear()
+        val w = s.build()
+        w.height = Dim.Fill()
+        w.bind("Escape") { back() }
+        content.add(w)
+        app.title = "Mia · ${s.title}"
+        status.message = s.title
+        status.messageStyle = LabelStyle.Muted
+        app.requestLayout()
+        app.post { app.focusNext(); s.onShow() }
+    }
+
+    fun message(text: String, style: LabelStyle = LabelStyle.Muted) {
+        status.message = text
+        status.messageStyle = style
+    }
+
+    /** Background work: [onProgress] receives the messages on the UI thread. */
+    fun <T> background(
+        task: (Progress) -> T,
+        onProgress: (String) -> Unit = { message(it) },
+        onError: (Throwable) -> Unit = { error(it) },
+        onDone: (T) -> Unit,
+    ) {
+        val t = Thread({
+            try {
+                val r = task(Progress { m -> app.post { onProgress(m) } })
+                app.post { onDone(r) }
+            } catch (e: Throwable) {
+                app.post { onError(e) }
+            }
+        }, "mia-worker")
+        t.isDaemon = true
+        t.start()
+    }
+
+    fun error(e: Throwable) {
+        val msg = when (e) {
+            is MiaException -> e.message ?: "Error"
+            else -> "${e.javaClass.simpleName}: ${e.message}"
+        }
+        message(msg.lineSequence().first(), LabelStyle.Error)
+        alert("Error", msg)
+    }
+
+    fun alert(title: String, message: String, onClose: () -> Unit = {}) {
+        val d = dialog(title) {
+            width = Dim.Fixed(dialogWidth())
+            label(message.take(4000)) { wrap = true }
+            row { mainAlign = Align.End; button("OK", ButtonVariant.Primary) { this@dialog.close() } }
+        }
+        d.onClose = onClose
+        app.showDialog(d)
+    }
+
+    fun confirm(title: String, message: String, yes: String = "Yes", no: String = "No", onResult: (Boolean) -> Unit) {
+        var result = false
+        val d = dialog(title) {
+            width = Dim.Fixed(dialogWidth())
+            label(message) { wrap = true }
+            row(spacing = 2) {
+                mainAlign = Align.End
+                button(no) { this@dialog.close() }
+                button(yes, ButtonVariant.Primary) { result = true; this@dialog.close() }
+            }
+        }
+        d.onClose = { onResult(result) }
+        app.showDialog(d)
+    }
+
+    fun prompt(title: String, label: String, initial: String = "", placeholder: String = "", onOk: (String) -> Unit) {
+        var ok = false
+        lateinit var field: dev.billionaire.widgets.TextField
+        val d = dialog(title) {
+            width = Dim.Fixed(dialogWidth())
+            label(label) { wrap = true }
+            field = textField(initial, placeholder) { onSubmit = { ok = true; this@dialog.close() } }
+            row(spacing = 2) {
+                mainAlign = Align.End
+                button("Cancel") { this@dialog.close() }
+                button("OK", ButtonVariant.Primary) { ok = true; this@dialog.close() }
+            }
+        }
+        d.onClose = { if (ok) onOk(field.text.trim()) }
+        app.showDialog(d)
+        app.focus(field)
+    }
+
+    fun <T> choose(title: String, items: List<T>, render: (T) -> String, onPick: (T) -> Unit) {
+        var picked: T? = null
+        val d = dialog(title) {
+            width = Dim.Fixed(dialogWidth())
+            val lv = listView(items, render) {
+                height = Dim.Fixed((items.size + 2).coerceIn(3, 16))
+                onActivate = { _, it -> picked = it; this@dialog.close() }
+            }
+            row(spacing = 2) {
+                mainAlign = Align.End
+                button("Cancel") { this@dialog.close() }
+                button("Choose", ButtonVariant.Primary) { picked = lv.selectedItem; this@dialog.close() }
+            }
+        }
+        d.onClose = { picked?.let(onPick) }
+        app.showDialog(d)
+    }
+
+    /** Window with long scrollable text (logs, diffs). */
+    fun showText(title: String, text: String) {
+        val d = dialog(title) {
+            width = Dim.Fixed((if (app.isBackendReady) app.backend.cols - 6 else 100).coerceAtLeast(40))
+            height = Dim.Fixed((if (app.isBackendReady) app.backend.rows - 4 else 30).coerceAtLeast(10))
+            textArea(text) { editable = false; height = Dim.Fill(); width = Dim.Fill() }
+            row { mainAlign = Align.End; button("Close", ButtonVariant.Primary) { this@dialog.close() } }
+        }
+        app.showDialog(d)
+    }
+
+    private fun dialogWidth(): Int {
+        val cols = if (app.isBackendReady) app.backend.cols else 80
+        return (cols - 8).coerceIn(30, 80)
+    }
+
+    companion object {
+        fun theme(name: String): Theme = if (name == "light") Theme.light() else Theme.dark()
+    }
+}
+
+/** Log area that follows the tail (build, install and sync output). */
+fun Column.logArea(title: String? = null): TextArea = textArea("") {
+    editable = false
+    followTail = true
+    maxLines = 5000
+    this.title = title
+    height = Dim.Fill()
+    width = Dim.Fill()
+}
+
+fun Column.header(text: String, sub: String? = null) {
+    label(text, LabelStyle.Title)
+    if (sub != null) label(sub, LabelStyle.Muted) { wrap = true }
+}
+
+val PAD = Insets(0, 1, 0, 1)

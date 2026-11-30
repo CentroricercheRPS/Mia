@@ -1,0 +1,96 @@
+package mia.project
+
+import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlConfiguration
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class NetworkMode {
+    /** Only CONNECT on port 443 to allowed domains. */
+    @SerialName("allowlist") Allowlist,
+
+    /** All HTTP/HTTPS traffic allowed, every domain recorded in the proxy log. */
+    @SerialName("open-logged") OpenLogged;
+
+    val label: String get() = when (this) {
+        Allowlist -> "allowlist"
+        OpenLogged -> "open with logging"
+    }
+}
+
+@Serializable
+enum class GitMode {
+    /** .git goes into the agent; commits come back only through review. */
+    @SerialName("in") In,
+
+    /** The agent works without Git history. */
+    @SerialName("exclude") Exclude,
+}
+
+@Serializable
+data class FolderBinding(
+    val name: String,
+    val host: String,
+    val agent: String,
+    val git: GitMode = GitMode.In,
+    val exclude: List<String> = DEFAULT_EXCLUDES,
+    val respectGitignore: Boolean = true,
+) {
+    companion object {
+        val DEFAULT_EXCLUDES = listOf(
+            ".env", ".env.*", "*.pem", "*.key", "*.jks", "*.p12", "*.pfx", "*.keystore",
+            "id_rsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+        )
+    }
+}
+
+@Serializable
+data class NetworkConfig(
+    val mode: NetworkMode = NetworkMode.Allowlist,
+    /** Domains added by the user (Squid dstdomain format: ".example.com" includes subdomains). */
+    val extraDomains: List<String> = emptyList(),
+)
+
+@Serializable
+data class HarnessRef(val name: String, val version: String? = null)
+
+@Serializable
+data class Resources(val cpus: Int = 4, val memoryGb: Int = 8, val pids: Int = 4096)
+
+@Serializable
+data class Mirror(
+    /** URL of the company repository (Nexus/Artifactory), e.g.https://nexus.example.internal/repository/maven-public/ */
+    val url: String? = null,
+)
+
+@Serializable
+data class StackSelection(val name: String, val version: String? = null)
+
+@Serializable
+data class Project(
+    val name: String,
+    val folders: List<FolderBinding> = emptyList(),
+    val stacks: List<StackSelection> = emptyList(),
+    val harness: HarnessRef? = null,
+    val network: NetworkConfig = NetworkConfig(),
+    val resources: Resources = Resources(),
+    val mirror: Mirror = Mirror(),
+    val agentUid: Int = 10001,
+    val agentGid: Int = 10001,
+    val gitAuthorName: String = "Mia (agent)",
+    val gitAuthorEmail: String = "agent@mia.invalid",
+) {
+    fun folder(name: String): FolderBinding? = folders.firstOrNull { it.name == name }
+}
+
+@Serializable
+data class GlobalConfig(
+    /** Shared Docker volume holding the installed harnesses. */
+    val harnessVolume: String = "mia-harness",
+    /** Warn when the latest version of a harness was published less than N days ago. */
+    val harnessMinAgeDays: Int = 14,
+    val theme: String = "dark",
+)
+
+val MiaYaml = Yaml(configuration = YamlConfiguration(encodeDefaults = true, strictMode = false))

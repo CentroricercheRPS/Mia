@@ -1,0 +1,317 @@
+package mia
+
+import mia.core.MiaException
+import mia.core.MiaHome
+import mia.core.Os
+import mia.core.Proc
+import mia.docker.Compose
+import mia.docker.Docker
+import mia.docker.SyncHelper
+import mia.gen.Generator
+import mia.gen.Volumes
+import mia.harness.Domains
+import mia.harness.HarnessRegistry
+import mia.harness.HarnessStore
+import mia.harness.Installer
+import mia.harness.LatestInfo
+import mia.network.DomainStat
+import mia.network.ProxyLog
+import mia.project.FolderBinding
+import mia.project.HarnessRef
+import mia.project.NetworkMode
+import mia.project.Project
+import mia.project.ProjectStore
+import mia.stack.StackRegistry
+import mia.sync.AgentFolder
+import mia.sync.CommitDecision
+import mia.sync.FileDecision
+import mia.sync.InConflictChoice
+import mia.sync.PreparedSyncIn
+import mia.sync.PreparedSyncOut
+import mia.sync.Progress
+import mia.sync.SyncIn
+import mia.sync.SyncOut
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/** Mia services used by the TUI and the direct commands. No dependency on the terminal. */
+class Mia(val home: MiaHome = MiaHome.default()) {
+    val store = ProjectStore(home)
+    val harnesses = HarnessRegistry(home)
+    val global get() = store.loadGlobal()
+    val helper by lazy { SyncHelper(home) }
+    val generator get() = Generator(harnesses, global)
+    val harnessStore get() = HarnessStore(helper, global.harnessVolume)
+
+    fun paths(p: Project) = store.paths(p.name)
+    fun compose(p: Project) = Compose(p.name, paths(p))
+
+    // ------------------------------------------------------------------ projects
+
+    fun save(p: Project): List<String> {
+        store.save(p)
+        return regen(p)
+    }
+
+    fun regen(p: Project): List<String> = generator.write(p, paths(p))
+
+    fun validateFolder(f: FolderBinding): List<String> {
+        val warn = ArrayList<String>()
+        val dir = File(f.host)
+        if (!dir.isDirectory) throw MiaException("The folder ${f.host} does not exist.")
+        if (f.git == mia.project.GitMode.In && !File(dir, ".git").exists()) warn += "${f.host} is not a git repository: the agent's commits cannot come back as commits."
+        if (File(dir, ".env").exists()) warn += "${f.host} contains .env: it is excluded from sync, but check there are no other secrets."
+        return warn
+    }
+
+    fun detectStacks(folders: List<FolderBinding>) = StackRegistry.detect(folders.map { File(it.host) }.filter { it.isDirectory })
+
+    fun isRunning(p: Project): Boolean = runCatching { compose(p).isRunning() }.getOrDefault(false)
+
+    fun deleteProject(p: Project, removeVolumes: Boolean) {
+        runCatching { compose(p).down() }
+        if (removeVolumes) {
+            p.folders.forEach { Docker.removeVolume(Volumes.folder(p.name, it.name)) }
+            Docker.removeVolume(Volumes.proxyLog(p.name))
+            generator.effectiveStacks(p).flatMap { it.first.caches.keys }.forEach { Docker.removeVolume("mia-${p.name}-cache-$it") }
+        }
+        store.delete(p.name)
+    }
+
+    // ------------------------------------------------------------------ session
+
+    private fun folders(p: Project): List<AgentFolder> {
+        val stackEx = generator.effectiveStacks(p).flatMap { it.first.excludes }
+        return p.folders.map { AgentFolder(p, it, helper, paths(p).work(it.name), stackEx) }
+    }
+
+    fun prepareSyncIn(p: Project, progress: Progress): List<PreparedSyncIn> {
+        val sync = SyncIn(paths(p))
+        return folders(p).map { sync.prepare(it, progress) }
+    }
+
+    fun applySyncIn(p: Project, prepared: List<PreparedSyncIn>, choices: Map<String, Map<String, InConflictChoice>>, progress: Progress): List<SyncIn.Result> {
+        val sync = SyncIn(paths(p))
+        return prepared.map { sync.apply(it, choices[it.folder.folder.name].orEmpty(), progress) }.also {
+            log(p, "sync in: " + it.joinToString { r -> "${r.copied} copied, ${r.deleted} deleted, ${r.pending} pending" })
+        }
+    }
+
+    /** Builds and starts the containers, then verifies the sandbox. */
+    fun up(p: Project, progress: Progress): VerifyResult {
+        regen(p)
+        harnessStore.ensure()
+        p.harness?.let { h ->
+            harnesses.get(h.name).descriptor.stateDir?.let { Docker.createVolume(Volumes.harnessState(h.name), mapOf("mia.harness" to h.name)) }
+        }
+        p.folders.forEach { Docker.createVolume(Volumes.folder(p.name, it.name), mapOf("mia.project" to p.name)) }
+        progress.step("Building and starting the containers…")
+        val code = compose(p).upBuild { progress.step(it) }
+        if (code != 0) throw MiaException("docker compose up failed (exit code $code). Check the output.")
+        progress.step("Verifying the sandbox…")
+        return verify(p)
+    }
+
+    fun harnessCommand(p: Project): List<String> {
+        val h = p.harness ?: return listOf("bash")
+        if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from the Harness screen.")
+        val d = harnesses.get(h.name).descriptor
+        return listOf(d.command) + d.args
+    }
+
+    /** Hands the terminal over to the harness (or bash). Call it with the TUI closed. */
+    fun runInteractive(p: Project, command: List<String>): Int {
+        val workdir = p.folders.firstOrNull()?.agent ?: "/workspace"
+        return compose(p).interactive("exec", "-w", workdir, "agent", *command.toTypedArray())
+    }
+
+    fun prepareSyncOut(p: Project, progress: Progress): List<PreparedSyncOut> {
+        val stackSensitive = generator.effectiveStacks(p).flatMap { it.first.sensitive }
+        return folders(p).map { f ->
+            SyncOut(paths(p)).apply { this.stackSensitive = stackSensitive }.prepare(f, progress)
+        }
+    }
+
+    fun applySyncOut(
+        p: Project,
+        prepared: List<PreparedSyncOut>,
+        commitDecisions: Map<String, CommitDecision>,
+        fileDecisions: Map<String, Map<String, FileDecision>>,
+        authorMode: SyncOut.AuthorMode,
+        progress: Progress,
+    ): List<SyncOut.Result> {
+        val out = prepared.map { prep ->
+            SyncOut(paths(p)).apply(prep, commitDecisions, fileDecisions[prep.folder.folder.name].orEmpty(), authorMode, progress)
+        }
+        log(p, "sync out: " + out.joinToString { r ->
+            "${r.commitOutcomes.values.count { it == mia.sync.CommitOutcome.Applied }} commits applied, ${r.filesApplied} files applied, ${r.filesDeferred} deferred"
+        })
+        return out
+    }
+
+    fun down(p: Project, progress: Progress = Progress {}) {
+        compose(p).down { progress.step(it) }
+    }
+
+    // ------------------------------------------------------------------ verification
+
+    data class Check(val level: String, val message: String)
+    data class VerifyResult(val checks: List<Check>, val ok: Int, val warn: Int, val fail: Int, val raw: String) {
+        val passed: Boolean get() = fail == 0 && checks.isNotEmpty()
+    }
+
+    fun verify(p: Project): VerifyResult {
+        val r = compose(p).execAgent("/usr/local/lib/mia/verify-sandbox.sh")
+        val checks = ArrayList<Check>()
+        val marks = ArrayList<String>()
+        r.out.lineSequence().forEach { line ->
+            val parts = line.split('|')
+            when {
+                parts.size >= 2 && parts[0] in setOf("OK", "FAIL", "WARN") -> checks += Check(parts[0], parts.drop(1).joinToString("|"))
+                parts.size >= 2 && parts[0] == "MARK" -> marks += parts[1]
+            }
+        }
+        if (p.network.mode == NetworkMode.OpenLogged && marks.isNotEmpty()) {
+            Thread.sleep(1500) // Squid writes the log asynchronously
+            val logged = proxyEntries(p).map { it.host }.toSet()
+            for (m in marks) {
+                checks += if (m in logged) Check("OK", "$m recorded in the proxy log") else Check("FAIL", "$m missing from the proxy log: the log is not reliable")
+            }
+        }
+        if (checks.isEmpty()) checks += Check("FAIL", "Verification did not run: ${r.err.ifBlank { r.out }.trim().take(500)}")
+        return VerifyResult(checks, checks.count { it.level == "OK" }, checks.count { it.level == "WARN" }, checks.count { it.level == "FAIL" }, r.out)
+    }
+
+    // ------------------------------------------------------------------ network
+
+    fun proxyLogText(p: Project): String {
+        val vol = Volumes.proxyLog(p.name)
+        if (!Docker.volumeExists(vol)) return ""
+        return helper.run(listOf(SyncHelper.Mount(vol, "/log", true)), listOf("cat", "/log/access.log"), SyncHelper.Privilege.Read).out
+    }
+
+    fun proxyEntries(p: Project) = ProxyLog.parse(proxyLogText(p))
+
+    fun domainReport(p: Project, since: LocalDateTime? = null): List<DomainStat> = ProxyLog.report(proxyEntries(p), since)
+
+    fun allowlist(p: Project): List<String> = generator.runtimeDomains(p)
+
+    fun setNetworkMode(p: Project, mode: NetworkMode): Project = update(p.copy(network = p.network.copy(mode = mode)), restartProxy = true)
+
+    fun addDomain(p: Project, domain: String): Project {
+        val d = Domains.require(domain.trim())
+        return update(p.copy(network = p.network.copy(extraDomains = Domains.normalize(p.network.extraDomains + d))), restartProxy = true)
+    }
+
+    fun removeDomain(p: Project, domain: String): Project =
+        update(p.copy(network = p.network.copy(extraDomains = p.network.extraDomains.filter { it != domain })), restartProxy = true)
+
+    fun promote(p: Project, hosts: Collection<String>): Project {
+        hosts.forEach { Domains.require(it) }
+        return update(p.copy(network = p.network.copy(extraDomains = Domains.normalize(p.network.extraDomains + hosts))), restartProxy = true)
+    }
+
+    private fun update(p: Project, restartProxy: Boolean): Project {
+        save(p)
+        if (restartProxy && isRunning(p)) compose(p).restartProxy()
+        return p
+    }
+
+    // ------------------------------------------------------------------ harness
+
+    private fun installer(p: Project, progress: Progress): Installer {
+        regen(p)
+        harnessStore.ensure()
+        progress.step("Building the agent image (needed by the installer)…")
+        val code = compose(p).stream("build", "agent") { progress.step(it) }
+        if (code != 0) throw MiaException("Image build failed.")
+        return Installer(compose(p))
+    }
+
+    /** The project using [name] for the installation only: domains and runtimes come from that harness. */
+    private fun withHarness(p: Project, name: String): Project =
+        if (p.harness?.name == name) p else p.copy(harness = HarnessRef(name, null))
+
+    fun latestHarness(p: Project, name: String, progress: Progress): LatestInfo {
+        val tmp = withHarness(p, name)
+        return installer(tmp, progress).latest(harnesses.get(name).descriptor)
+    }
+
+    fun installHarness(p: Project, name: String, version: String?, use: Boolean, progress: Progress): Pair<Project, String> {
+        val tmp = withHarness(p, name)
+        val inst = installer(tmp, progress)
+        val d = harnesses.get(name).descriptor
+        val v = version ?: inst.latest(d).version
+        inst.install(d, v, progress)
+        val updated = if (use || p.harness == null || p.harness.name == name && p.harness.version == null) useHarness(p, name, v) else { regen(p); p }
+        return updated to v
+    }
+
+    fun useHarness(p: Project, name: String, version: String): Project {
+        if (version !in harnessStore.versionsOf(name)) throw MiaException("$name $version is not installed.")
+        val np = p.copy(harness = HarnessRef(name, version))
+        save(np)
+        return np
+    }
+
+    /** Previous installed version of the active harness. */
+    fun previousVersion(p: Project): String? {
+        val h = p.harness ?: return null
+        val vs = harnessStore.versionsOf(h.name)
+        val i = vs.indexOf(h.version)
+        return if (i > 0) vs[i - 1] else null
+    }
+
+    fun removeHarnessVersion(p: Project, name: String, version: String) {
+        if (p.harness?.name == name && p.harness.version == version) throw MiaException("$name $version is used by this project: switch to another version before removing it.")
+        val inUse = store.list().filter { it.harness?.name == name && it.harness.version == version }.map { it.name }
+        if (inUse.isNotEmpty()) throw MiaException("$name $version is used by projects: ${inUse.joinToString()}")
+        harnessStore.remove(name, version)
+    }
+
+    // ------------------------------------------------------------------ host
+
+    data class DoctorItem(val ok: Boolean?, val message: String)
+
+    fun doctor(): List<DoctorItem> {
+        val out = ArrayList<DoctorItem>()
+        val (ok, ver) = Docker.available()
+        out += DoctorItem(ok, if (ok) "Docker reachable (server $ver)" else "Docker not reachable: $ver")
+        val cv = Docker.composeVersion()
+        out += DoctorItem(cv != null, if (cv != null) "docker compose $cv (${Docker.exe})" else "docker compose not available with ${Docker.exe}: install Docker Desktop or Compose v2, or point MIA_DOCKER at a suitable client")
+        if (ok) {
+            if (Docker.rootless()) out += DoctorItem(true, "Rootless Docker: even root in the containers maps to an unprivileged user")
+            else if (Docker.userns()) out += DoctorItem(true, "userns-remap enabled")
+            else out += DoctorItem(null, "Docker is not rootless: the mia user (UID 10001) is still unprivileged and has no account on the host")
+        }
+        if (!Os.isWindows) {
+            val r = runCatching { Proc.run(listOf("getent", "passwd", "10001")) }.getOrNull()
+            if (r != null && r.ok && r.out.isNotBlank()) out += DoctorItem(false, "UID 10001 exists on the host (${r.out.substringBefore(':')}): choose another agentUid in the project")
+            else out += DoctorItem(true, "UID 10001 does not match any host user")
+        }
+        val git = runCatching { Proc.run(listOf("git", "--version")) }.getOrNull()
+        out += DoctorItem(git?.ok == true, if (git?.ok == true) git.out.trim() else "git not found: it is needed to bring back the agent's commits")
+        out += vscodeSettings()
+        return out
+    }
+
+    private fun vscodeSettings(): List<DoctorItem> {
+        val base = if (Os.isWindows) File(System.getenv("APPDATA") ?: return emptyList(), "Code/User/settings.json")
+        else File(System.getProperty("user.home"), ".config/Code/User/settings.json")
+        if (!base.isFile) return emptyList()
+        val t = base.readText()
+        val items = ArrayList<DoctorItem>()
+        if (!Regex("\"dev\\.containers\\.copyGitConfig\"\\s*:\\s*false").containsMatchIn(t)) items += DoctorItem(null, "VS Code: set \"dev.containers.copyGitConfig\": false if you attach VS Code to the containers")
+        if (!Regex("\"dev\\.containers\\.dockerCredentialHelper\"\\s*:\\s*false").containsMatchIn(t)) items += DoctorItem(null, "VS Code: set \"dev.containers.dockerCredentialHelper\": false")
+        return items
+    }
+
+    // ------------------------------------------------------------------ log
+
+    fun log(p: Project, message: String) {
+        val dir = paths(p).sessions.apply { mkdirs() }
+        val f = File(dir, LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM")) + ".log")
+        f.appendText(LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + " " + message + "\n")
+    }
+}

@@ -1,0 +1,21 @@
+name: claude-code
+title: Claude Code
+install:
+  method: npm
+  package: "@anthropic-ai/claude-code"
+bin: [claude]
+installDomains: [registry.npmjs.org]
+runtimeDomains: [.anthropic.com, .claude.ai, .claude.com]
+stateDir: /home/mia/.claude
+env:
+  CLAUDE_CONFIG_DIR: /home/mia/.claude
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  DISABLE_AUTOUPDATER: "1"
+policy:
+  - target: /etc/claude-code/managed-settings.json
+    template: claude-managed-settings.json.mustache
+requires: [node]
+verify: claude --version
+notes: >-
+  Managed settings in /etc/claude-code (the agent cannot change them): no unmanaged hooks or MCP
+  servers, and reading secrets is denied. On first start, log in by copying the URL into the host's browser.

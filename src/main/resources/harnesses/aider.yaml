@@ -1,0 +1,18 @@
+name: aider
+title: Aider
+install:
+  method: pip
+  package: "aider-chat"
+bin: [aider]
+installDomains: [pypi.org, files.pythonhosted.org]
+runtimeDomains: [api.openai.com, .anthropic.com]
+stateDir: /home/mia/.aider
+env:
+  AIDER_ANALYTICS_DISABLE: "true"
+  AIDER_CHECK_UPDATE: "false"
+  AIDER_GITIGNORE: "false"
+requires: [python]
+verify: aider --version
+notes: >-
+  Aider uses the provider API key you set in the session environment. No enforced policy is
+  available: the container's isolation is what counts.

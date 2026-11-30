@@ -1,0 +1,16 @@
+name: opencode
+title: opencode
+install:
+  method: npm
+  package: "opencode-ai"
+bin: [opencode]
+installDomains: [registry.npmjs.org]
+runtimeDomains: [.anthropic.com, api.openai.com, models.dev, opencode.ai]
+stateDir: /home/mia/.local/share/opencode
+env:
+  OPENCODE_DISABLE_AUTOUPDATE: "1"
+requires: [node]
+verify: opencode --version
+notes: >-
+  opencode talks to the provider you configure: add your provider's domain to the allowlist
+  if it is not among the defaults. No enforced policy is available: the container's isolation is what counts.

@@ -1,0 +1,18 @@
+[versions]
+kotlin = "2.4.21"
+billionaire = "0.2.0"
+clikt = "5.0.3"
+kaml = "0.61.0"
+serialization = "1.7.3"
+jmustache = "1.16"
+
+[libraries]
+billionaire = { module = "dev.billionaire:billionaire", version.ref = "billionaire" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+kaml = { module = "com.charleskorn.kaml:kaml", version.ref = "kaml" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+jmustache = { module = "com.samskivert:jmustache", version.ref = "jmustache" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

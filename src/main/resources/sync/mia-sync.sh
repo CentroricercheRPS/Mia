@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Commands of Mia's helper container. All file lists arrive on stdin, NUL-separated.
+# Output goes to stdout: the helper never writes to host folders, except "copy" to /host
+# while applying changes approved by the user.
+set -euo pipefail
+export GIT_CONFIG_NOSYSTEM=1 HOME=/tmp
+G() { git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  # manifest DIR FILTER MODE(rsync|git): prints "sha256<TAB>path" (symbolic links: L:target)
+  manifest)
+    dir="$1"; filter="$2"; mode="$3"
+    [ -d "$dir" ] || exit 0
+    cd "$dir"
+    mkdir -p /tmp/empty
+    if [ "$mode" = "git" ] && [ -e .git ]; then
+      G ls-files -z --cached --others --exclude-standard \
+        | rsync -rln --from0 --files-from=- --ignore-missing-args --out-format='%n' --filter="merge $filter" ./ /tmp/empty/
+    else
+      rsync -rln --out-format='%n' --filter="merge $filter" ./ /tmp/empty/
+    fi | grep -v '/$' | grep -v '^\.$' | sort -u > /tmp/list || true
+    : > /tmp/files0
+    while IFS= read -r f; do
+      if [ -L "$f" ]; then printf 'L:%s\t%s\n' "$(readlink "$f")" "$f"
+      elif [ -f "$f" ]; then printf '%s\0' "$f" >> /tmp/files0
+      fi
+    done < /tmp/list
+    xargs -0 -r sha256sum -- < /tmp/files0 | sed -E 's/^([0-9a-f]{64})  /\1\t/'
+    ;;
+
+  # copy SRC DST CHOWN(uid:gid|-) PERMS(keep|windows): copies the files listed on stdin (NUL)
+  copy)
+    src="$1"; dst="$2"; own="$3"; perms="$4"
+    opts=(-rlt --from0 --files-from=- --ignore-missing-args --mkpath)
+    if [ "$own" != "-" ]; then opts+=(--chown="$own"); fi
+    if [ "$perms" = "windows" ]; then opts+=(--no-perms --chmod=Du=rwx,Dgo=rx,Fu=rw,Fgo=r); else opts+=(-p); fi
+    rsync "${opts[@]}" "$src/" "$dst/"
+    ;;
+
+  # delete DIR: deletes the files listed on stdin (NUL) and any directories left empty
+  delete)
+    dir="$1"
+    while IFS= read -r -d '' f; do
+      case "$f" in /*|*..*) echo "path rejected: $f" >&2; continue;; esac
+      rm -f -- "$dir/$f"
+      d=$(dirname -- "$f")
+      while [ "$d" != "." ] && rmdir -- "$dir/$d" 2>/dev/null; do d=$(dirname -- "$d"); done
+    done
+    ;;
+
+  # chmodx DIR: makes the files listed on stdin (NUL) executable
+  chmodx)
+    dir="$1"
+    while IFS= read -r -d '' f; do [ -f "$dir/$f" ] && chmod +x -- "$dir/$f" || true; done
+    ;;
+
+  # diff A B LABEL: unified diff of a file between two trees
+  diff)
+    a="$1"; b="$2"; label="$3"
+    [ -e "$a" ] || a=/dev/null
+    [ -e "$b" ] || b=/dev/null
+    bin=0
+    for x in "$a" "$b"; do if [ -s "$x" ] && ! grep -qI . "$x"; then bin=1; fi; done
+    if [ "$bin" = 1 ]; then
+      echo "(binary file: $(stat -c %s "$a" 2>/dev/null || echo 0) -> $(stat -c %s "$b" 2>/dev/null || echo 0) bytes)"
+    else
+      diff -u --label "host/$label" --label "agent/$label" "$a" "$b" || true
+    fi
+    ;;
+
+  # init-volume DIR UID GID: prepares an empty volume for user mia
+  init-volume)
+    chown "$2:$3" "$1"; chmod 755 "$1"
+    ;;
+
+  # chown-git DIR UID GID
+  chown-git)
+    [ -e "$1/.git" ] && chown -R "$2:$3" "$1/.git" || true
+    ;;
+
+  # git DIR args...: git on the volume or the host folder, with no hooks or fsmonitor
+  git)
+    dir="$1"; shift
+    G -C "$dir" "$@"
+    ;;
+
+  # sanitize-git DIR AUTOCRLF: removes credentials, host hooks and executable commands from the config
+  sanitize-git)
+    dir="$1"; crlf="${2:-}"
+    cfg="$dir/.git/config"
+    [ -f "$cfg" ] || exit 0
+    for k in credential.helper core.fsmonitor core.hooksPath core.sshCommand core.askPass core.editor core.pager \
+             diff.external gpg.program sequence.editor include.path; do
+      G config --file "$cfg" --unset-all "$k" 2>/dev/null || true
+    done
+    for s in $(G config --file "$cfg" --name-only --get-regexp '^(credential|includeif|filter|url)\.' 2>/dev/null | sed -E 's/\.[^.]+$//' | sort -u); do
+      G config --file "$cfg" --remove-section "$s" 2>/dev/null || true
+    done
+    # credentials in remote URLs (https://user:token@host/...)
+    G config --file "$cfg" --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null | while read -r key url; do
+      clean=$(printf '%s' "$url" | sed -E 's#^([a-z+]+://)[^/@]+@#\1#')
+      if [ "$clean" != "$url" ]; then G config --file "$cfg" "$key" "$clean"; fi
+    done
+    [ -n "$crlf" ] && G config --file "$cfg" core.autocrlf "$crlf" || true
+    ;;
+
+  # ls-harness DIR: lists the installed harnesses ("name/version<TAB>date")
+  ls-harness)
+    for m in "$1"/*/*/.mia-installed; do
+      [ -f "$m" ] || continue
+      d=$(dirname -- "$m"); v=$(basename -- "$d"); n=$(basename -- "$(dirname -- "$d")")
+      printf '%s/%s\t%s\n' "$n" "$v" "$(head -n1 "$m")"
+    done
+    ;;
+
+  # rmtree DIR NAME VERSION: removes an installed version
+  rmtree)
+    case "$2$3" in */*|*..*|"") echo "invalid name" >&2; exit 2;; esac
+    rm -rf -- "$1/$2/$3"
+    rmdir -- "$1/$2" 2>/dev/null || true
+    ;;
+
+  # cat FILE: prints a file (e.g. the proxy log from a read-only volume)
+  cat)
+    [ -f "$1" ] && cat -- "$1" || true
+    ;;
+
+  *) echo "unknown command: $cmd" >&2; exit 2;;
+esac

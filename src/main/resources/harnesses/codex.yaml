@@ -1,0 +1,19 @@
+name: codex
+title: OpenAI Codex CLI
+install:
+  method: npm
+  package: "@openai/codex"
+bin: [codex]
+installDomains: [registry.npmjs.org]
+runtimeDomains: [api.openai.com, auth.openai.com, .chatgpt.com]
+stateDir: /home/mia/.codex
+env:
+  CODEX_HOME: /home/mia/.codex
+policy:
+  - target: /etc/codex/managed_config.toml
+    template: codex-managed_config.toml.mustache
+requires: [node]
+verify: codex --version
+notes: >-
+  The Codex policy file is a starting point: check which keys the installed version supports.
+  Real isolation comes from the container (network, user, privileges), not from the harness configuration.

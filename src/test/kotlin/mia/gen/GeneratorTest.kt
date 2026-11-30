@@ -1,0 +1,185 @@
+package mia.gen
+
+import com.charleskorn.kaml.Yaml
+import com.charleskorn.kaml.YamlList
+import com.charleskorn.kaml.YamlMap
+import com.charleskorn.kaml.YamlNode
+import com.charleskorn.kaml.YamlScalar
+import mia.core.MiaHome
+import mia.harness.Domains
+import mia.harness.HarnessRegistry
+import mia.harness.InstallMethod
+import mia.harness.Installer
+import mia.project.FolderBinding
+import mia.project.GlobalConfig
+import mia.project.HarnessRef
+import mia.project.NetworkConfig
+import mia.project.NetworkMode
+import mia.project.Project
+import mia.project.ProjectStore
+import mia.project.StackSelection
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class GeneratorTest {
+    private val home = MiaHome(Files.createTempDirectory("mia-home").toFile())
+    private val registry = HarnessRegistry(home)
+    private val gen = Generator(registry, GlobalConfig())
+
+    private fun project(mode: NetworkMode = NetworkMode.Allowlist) = Project(
+        name = "demo",
+        folders = listOf(
+            FolderBinding("app", "C:\\projects\\app", "/workspace/app"),
+            FolderBinding("lib", "/home/u/lib", "/workspace/lib"),
+        ),
+        stacks = listOf(StackSelection("java", "21")),
+        harness = HarnessRef("claude-code", "2.1.321"),
+        network = NetworkConfig(mode, listOf("nexus.example.com")),
+    )
+
+    private fun yaml(text: String): YamlMap = Yaml.default.parseToYamlNode(text) as YamlMap
+    private fun YamlMap.map(k: String) = get<YamlMap>(k)!!
+    private fun YamlNode.strings(): List<String> = (this as YamlList).items.map { (it as YamlScalar).content }
+
+    @Test
+    fun `compose enforces the security invariants`() {
+        val out = gen.generate(project()).files
+        val c = yaml(out["compose.yaml"]!!)
+        val services = c.map("services")
+        val agent = services.map("agent")
+        assertEquals(listOf("sandbox"), agent.get<YamlNode>("networks")!!.strings())
+        assertEquals(listOf("ALL"), agent.get<YamlNode>("cap_drop")!!.strings())
+        assertTrue(agent.get<YamlNode>("security_opt")!!.strings().contains("no-new-privileges:true"))
+        assertTrue(agent.get<YamlNode>("ports") == null)
+
+        // no host bind mounts in the agent: named volumes only
+        val mounts = agent.get<YamlNode>("volumes")!!.strings()
+        mounts.forEach { m -> assertFalse(m.startsWith(".") || m.startsWith("/") || m.contains(":\\"), "host mount in the agent: $m") }
+        assertTrue("harness:/opt/harness:ro" in mounts)
+        assertTrue("folder-app:/workspace/app" in mounts)
+        assertTrue(mounts.none { it.contains("docker.sock") })
+
+        val nets = c.map("networks")
+        assertEquals("true", nets.map("sandbox").get<YamlScalar>("internal")!!.content)
+        assertEquals("true", nets.map("install").get<YamlScalar>("internal")!!.content)
+        assertTrue(services.map("proxy").get<YamlNode>("ports") == null)
+        // the installer does not see project volumes and is not on the agent network
+        val inst = services.map("installer")
+        assertEquals(listOf("harness:/opt/harness"), inst.get<YamlNode>("volumes")!!.strings())
+        assertEquals(listOf("install"), inst.get<YamlNode>("networks")!!.strings())
+
+        val env = agent.map("environment")
+        assertEquals("http://proxy:3128", env.get<YamlScalar>("HTTPS_PROXY")!!.content)
+        assertEquals("", env.get<YamlScalar>("SSH_AUTH_SOCK")!!.content)
+        assertEquals("/home/mia/.claude", env.get<YamlScalar>("CLAUDE_CONFIG_DIR")!!.content)
+    }
+
+    @Test
+    fun `dockerfile with user mia, read-only policy and harness`() {
+        val out = gen.generate(project()).files
+        val df = out["agent/Dockerfile"]!!
+        assertTrue(df.contains("useradd -m -u 10001 -g 10001 -s /bin/bash mia"))
+        assertTrue(df.contains("USER mia"))
+        assertFalse(Regex("""install[^\n]*\bsudo\b""").containsMatchIn(df))
+        assertTrue(df.contains("ln -s '/opt/harness/claude-code/2.1.321/bin' /opt/mia/harness-bin"))
+        assertTrue(df.contains("FROM eclipse-temurin:21-jdk-noble AS jdk"))
+        // node is required by claude-code even if not chosen
+        assertTrue(df.contains("FROM node:22-bookworm-slim AS node"))
+        val policy = out["agent/files/etc/claude-code/managed-settings.json"]!!
+        kotlinx.serialization.json.Json.parseToJsonElement(policy) // valid JSON
+        assertTrue(policy.contains("\"Read(**/.env)\""))
+        assertTrue(policy.contains("allowManagedHooksOnly"))
+        assertNotNull(out["agent/files/home/mia/.m2/settings.xml"])
+        assertNotNull(out["agent/files/usr/local/lib/mia/verify-sandbox.sh"])
+    }
+
+    @Test
+    fun `squid allowlist and open network`() {
+        val allow = gen.generate(project()).files
+        assertTrue(allow["proxy/squid.conf"]!!.contains("http_access allow CONNECT allowed_domains"))
+        assertTrue(allow["proxy/squid.conf"]!!.contains("http_access deny CONNECT !SSL_ports"))
+        val domains = allow["proxy/allowed-domains.txt"]!!.lines().filter { it.isNotBlank() && !it.startsWith("#") }
+        assertTrue(".anthropic.com" in domains)
+        assertTrue("repo.maven.apache.org" in domains)
+        assertTrue("nexus.example.com" in domains)
+        assertFalse("registry.npmjs.org" in domains, "install domains must not end up in the agent allowlist")
+        assertTrue("registry.npmjs.org" in allow["proxy/install-domains.txt"]!!)
+
+        val open = gen.generate(project(NetworkMode.OpenLogged)).files
+        val conf = open["proxy/squid.conf"]!!
+        assertTrue(conf.contains("http_access allow sandbox_net"))
+        assertFalse(conf.contains("allowed_domains"))
+        assertTrue(conf.contains("access_log daemon:/var/log/squid/access.log mia"))
+        // the installer stays on an allowlist even with the open network
+        assertTrue(open["proxy/squid-install.conf"]!!.contains("http_access allow CONNECT allowed_domains"))
+        assertTrue(open["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("MODE=\"open-logged\""))
+    }
+
+    @Test
+    fun `verification script has no leftover placeholders`() {
+        val s = gen.generate(project()).files["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!
+        assertFalse(s.contains("@@"))
+        assertTrue(s.contains("PROBE_INSTALL_ONLY=\"registry.npmjs.org\""))
+    }
+
+    @Test
+    fun `project validation`() {
+        assertFailsWith<Exception> { ProjectStore.validate(project().copy(name = "Name With Spaces")) }
+        assertFailsWith<Exception> { ProjectStore.validate(project().copy(folders = listOf(FolderBinding("x", "/a", "/opt/harness/x")))) }
+        assertFailsWith<Exception> { ProjectStore.validate(project().copy(folders = listOf(FolderBinding("x", "/a", "relative")))) }
+        assertFailsWith<Exception> { ProjectStore.validate(project().copy(agentUid = 0)) }
+        ProjectStore.validate(project())
+    }
+
+    @Test
+    fun `writes files and removes obsolete ones`() {
+        val dir = Files.createTempDirectory("gen").toFile()
+        val first = gen.generate(project()).writeTo(dir)
+        assertTrue(first.contains("compose.yaml"))
+        val noHarness = gen.generate(project().copy(harness = null)).writeTo(dir)
+        assertTrue(noHarness.any { it.startsWith("-agent/files/etc/claude-code") })
+        assertTrue(gen.generate(project().copy(harness = null)).writeTo(dir).isEmpty())
+    }
+
+    @Test
+    fun `built-in descriptors are valid and install scripts`() {
+        val all = registry.all().map { it.descriptor.name }
+        assertEquals(listOf("claude-code", "codex", "opencode", "aider"), all)
+        val claude = registry.get("claude-code").descriptor
+        assertEquals(InstallMethod.Npm, claude.install.method)
+        val inst = Installer(Compose("demo", ProjectStore(home).paths("demo")))
+        val npm = inst.script(claude, "2.1.321")
+        assertTrue(npm.contains("npm install -g --no-fund --no-audit --prefix '/opt/harness/claude-code/2.1.321' '@anthropic-ai/claude-code@2.1.321'"))
+        assertTrue(npm.contains("chmod -R a+rX,go-w"))
+        val pip = inst.script(registry.get("aider").descriptor, "0.86.1")
+        assertTrue(pip.contains("python3 -m venv '/opt/harness/aider/0.86.1'/venv"))
+        assertTrue(pip.contains("'aider-chat==0.86.1'"))
+        assertFailsWith<Exception> { inst.script(claude, "1.0; rm -rf /") }
+    }
+
+    @Test
+    fun `binary descriptor without checksum is rejected`() {
+        assertFailsWith<Exception> {
+            HarnessRegistry.parse("name: x\ninstall: { method: binary, url: \"https://x.it/{version}\" }\nbin: [x]\n", "test")
+        }
+        val ok = HarnessRegistry.parse("name: x\ninstall: { method: binary, url: \"https://x.it/{version}\", sha256: { \"1.0\": abc } }\nbin: [x]\n", "test")
+        assertEquals("x", ok.name)
+    }
+
+    @Test
+    fun `domains`() {
+        assertEquals(listOf(".anthropic.com", "x.it"), Domains.normalize(listOf("api.anthropic.com", ".anthropic.com", "anthropic.com", "x.it", "X.it")))
+        assertTrue(Domains.valid(".example.com"))
+        assertFalse(Domains.valid("http://x.it"))
+        assertFalse(Domains.valid("x"))
+        assertNotNull(Domains.risky("github.com"))
+        assertNotNull(Domains.risky(".githubusercontent.com"))
+    }
+}
+
+private typealias Compose = mia.docker.Compose
