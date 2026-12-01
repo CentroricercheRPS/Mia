@@ -134,7 +134,7 @@ that make the same choice.
 
 | Stack | In the image (default version first) | Registries opened by the stack |
 |---|---|---|
-| Java | JDK (21/17/25), Maven | Maven Central, Gradle |
+| Java | JDK 17, 21 and 25 together (21 is the default), Maven | Maven Central, Gradle |
 | Node.js | Node (22/24/20), npm, corepack (pnpm, yarn) | npm |
 | Python | uv (Python 3 is always there) | PyPI |
 | Go | Go (1.24/1.23) | Go proxy and checksum DB |
@@ -143,6 +143,20 @@ that make the same choice.
 
 Without a stack its tools still run, but they cannot download anything: `pip install` needs the Python stack,
 `npm install` the Node stack, and so on (or a company mirror).
+
+All three LTS JDKs are in `/usr/lib/jvm/temurin-<version>` and declared to Gradle
+(`org.gradle.java.installations.paths`) and Maven (`~/.m2/toolchains.xml`), so `toolchain` directives find them
+without downloading anything. The Java stack version only picks the default `JAVA_HOME`.
+
+### What survives a session
+
+- **Kept** (volumes): the imported folders with every change, commit and branch of the agent, even when you leave
+  the review without applying anything; the stack caches (Maven, Gradle with its wrappers and JDKs, npm, pip, uv,
+  Go, NuGet); the harness login and sessions.
+- **Lost when the container is removed or recreated**: whatever the agent installed elsewhere (`~/.local`,
+  `~/.cargo`, edits to `~/.bashrc`, tools downloaded by hand). The container is removed when you answer **Stop**
+  at the end of the review (or stop the project), and recreated when the image or the configuration changes.
+  **Leave running** keeps it. `/tmp` is emptied at every start.
 
 ## Browser
 

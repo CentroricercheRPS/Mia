@@ -295,6 +295,31 @@ class GeneratorTest {
     }
 
     @Test
+    fun `every LTS JDK is in the image and declared to Gradle and Maven`() {
+        val out = gen.generate(project()).files
+        val df = out["agent/Dockerfile"]!!
+        for (v in listOf("17", "21", "25")) {
+            assertTrue(df.contains("FROM eclipse-temurin:$v-jdk-noble AS jdk$v"))
+            assertTrue(df.contains("COPY --from=jdk$v /opt/java/openjdk /usr/lib/jvm/temurin-$v"))
+        }
+        assertTrue(df.contains("ln -sfn /usr/lib/jvm/temurin-21 /opt/java/openjdk"))
+        val gradle = out["conf/home/mia/.gradle/gradle.properties"]!!
+        assertTrue(gradle.contains("org.gradle.java.installations.paths=/usr/lib/jvm/temurin-17,/usr/lib/jvm/temurin-21,/usr/lib/jvm/temurin-25"))
+        assertTrue(gradle.contains("auto-download=false"))
+        val toolchains = out["conf/home/mia/.m2/toolchains.xml"]!!
+        assertTrue(toolchains.contains("<jdkHome>/usr/lib/jvm/temurin-17</jdkHome>"))
+        javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(toolchains.byteInputStream()) // valid XML
+        assertTrue(df.contains("ln -sfn '/etc/mia/conf/home/mia/.m2/toolchains.xml' '/home/mia/.m2/toolchains.xml'"))
+        // JDKs Gradle provisions itself survive the container
+        val mounts = yaml(out["compose.yaml"]!!).map("services").map("agent").get<YamlNode>("volumes")!!.strings()
+        assertTrue("cache-gradlejdks:/home/mia/.gradle/jdks" in mounts)
+        // Java 17 as the project default: same JDKs, another default
+        val df17 = gen.generate(project().copy(stacks = listOf(StackSelection("java", "17")))).files["agent/Dockerfile"]!!
+        assertTrue(df17.contains("ln -sfn /usr/lib/jvm/temurin-17 /opt/java/openjdk"))
+        assertTrue(df17.contains("COPY --from=jdk21 /opt/java/openjdk /usr/lib/jvm/temurin-21"))
+    }
+
+    @Test
     fun `binary descriptor without checksum is rejected`() {
         assertFailsWith<Exception> {
             HarnessRegistry.parse("name: x\ninstall: { method: binary, url: \"https://x.it/{version}\" }\nbin: [x]\n", "test")
