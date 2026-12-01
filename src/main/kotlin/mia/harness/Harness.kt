@@ -81,7 +81,7 @@ data class HarnessDescriptor(
 
 /** Built-in descriptors (resources) + user ones (~/.mia/harnesses, .yaml files). User descriptors take precedence. */
 class HarnessRegistry(private val home: MiaHome) {
-    private val builtinNames = listOf("claude-code", "codex", "opencode", "aider", "qwen-code", "crush", "freebuff", "deepseek-harness", "agy", "grok")
+    private val builtinNames = listOf("claude-code", "codex", "opencode", "aider", "qwen-code", "crush", "freebuff", "deepseek-harness", "agy", "grok", "kimi-code")
 
     data class Entry(val descriptor: HarnessDescriptor, val builtin: Boolean, val dir: File?)
 

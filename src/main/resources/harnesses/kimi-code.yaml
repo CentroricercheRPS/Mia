@@ -1,0 +1,22 @@
+name: kimi-code
+title: Kimi Code CLI
+install:
+  method: npm
+  # successor of the archived Python kimi-cli
+  package: "@moonshot-ai/kimi-code"
+bin: [kimi]
+installDomains: [registry.npmjs.org]
+# Kimi Code OAuth and its API; the Moonshot platform API for API keys (international and China)
+runtimeDomains: [auth.kimi.com, api.kimi.com, api.moonshot.ai, api.moonshot.cn]
+stateDir: /home/mia/.kimi-code
+env:
+  KIMI_CODE_HOME: /home/mia/.kimi-code
+  KIMI_DISABLE_TELEMETRY: "1"
+  KIMI_CODE_NO_AUTO_UPDATE: "1"
+requires: ["node>=22"]
+verify: kimi --version
+notes: >-
+  Log in with /login inside kimi: Kimi Code uses a device code (open the link in the host's browser and enter
+  the code), or paste a Moonshot platform API key. Exported KIMI_API_KEY or MOONSHOT_API_KEY are not read.
+  Telemetry and auto-update are off. No enforced policy is available: its own guard against dangerous commands
+  and secret files stays on by default, but the container's isolation is what counts.

@@ -195,7 +195,7 @@ class GeneratorTest {
     @Test
     fun `built-in descriptors are valid and install scripts`() {
         val all = registry.all().map { it.descriptor.name }
-        assertEquals(listOf("claude-code", "codex", "opencode", "aider", "qwen-code", "crush", "freebuff", "deepseek-harness", "agy", "grok"), all)
+        assertEquals(listOf("claude-code", "codex", "opencode", "aider", "qwen-code", "crush", "freebuff", "deepseek-harness", "agy", "grok", "kimi-code"), all)
         val claude = registry.get("claude-code").descriptor
         assertEquals(InstallMethod.Npm, claude.install.method)
         val inst = Installer(Compose("demo", ProjectStore(home).paths("demo")))
