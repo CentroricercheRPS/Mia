@@ -52,6 +52,10 @@ build/install/mia/bin/mia
 
 Alternatively, with a local copy of the Billionaire sources: `./gradlew installDist -Pmia.billionaireDir=../billionaire`.
 
+Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sources changed since the last build
+(`--rebuild` forces it), picks a JDK 21+ (`JAVA_HOME`, the `java` on the PATH, or the newest in `~/.jdks` or
+`/usr/lib/jvm`) and passes its arguments to Mia, e.g. `./mia.sh status demo`.
+
 ## Usage
 
 `mia` opens the TUI:
