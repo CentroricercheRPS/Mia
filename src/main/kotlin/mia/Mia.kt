@@ -163,6 +163,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         val h = p.harness ?: return listOf("bash")
         if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from the Harness screen.")
         val d = harnesses.get(h.name).descriptor
+        if (!d.interactive) throw MiaException("${d.title} has no terminal interface: open the shell and run ${d.command} there (see the harness notes).")
         return listOf(d.command) + d.args
     }
 

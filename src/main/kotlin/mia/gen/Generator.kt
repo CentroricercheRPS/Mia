@@ -51,11 +51,20 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         val chosen = stacksOf(p).toMutableList()
         val provided = chosen.flatMap { it.first.provides }.toMutableSet()
         val h = p.harness?.let { harnesses.get(it.name).descriptor }
-        for (req in h?.requires.orEmpty()) {
+        for ((req, min) in h?.runtimes.orEmpty()) {
             if (req !in provided) {
                 val s = StackRegistry.get(req) ?: throw MiaException("Harness ${h!!.name} requires '$req', which Mia cannot install.")
-                chosen += s to s.defaultVersion
+                // the default version if it is new enough, otherwise the oldest one that is
+                val v = s.versions.filter { min == null || (it.toIntOrNull() ?: 0) >= min }
+                    .let { ok -> if (s.defaultVersion in ok) s.defaultVersion else ok.minByOrNull { it.toIntOrNull() ?: Int.MAX_VALUE } }
+                    ?: throw MiaException("Harness ${h!!.name} requires $req $min or later, which Mia cannot install.")
+                chosen += s to v
                 provided += s.provides
+            } else if (min != null) {
+                val (s, v) = chosen.first { req in it.first.provides }
+                if ((v.toIntOrNull() ?: Int.MAX_VALUE) < min) {
+                    throw MiaException("Harness ${h!!.name} requires $req $min or later: the project uses ${s.title} $v. Choose a newer version in the stacks.")
+                }
             }
         }
         return chosen
@@ -74,7 +83,8 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
 
     fun installDomains(p: Project): List<String> {
         val h = p.harness?.let { harnesses.get(it.name).descriptor } ?: return emptyList()
-        val mirror = effectiveStacks(p).filter { it.first.name in h.requires }.flatMap { it.first.domains(p.mirror) }
+        val required = h.runtimes.map { it.first }
+        val mirror = effectiveStacks(p).filter { it.first.name in required }.flatMap { it.first.domains(p.mirror) }
         return Domains.normalize(h.installDomains + mirror)
     }
 

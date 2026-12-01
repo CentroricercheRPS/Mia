@@ -1,0 +1,21 @@
+name: crush
+title: Crush
+install:
+  method: npm
+  package: "@charmland/crush"
+bin: [crush]
+# the npm package downloads the binary from the GitHub release (checksum verified) in its postinstall
+installDomains: [registry.npmjs.org, github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
+runtimeDomains: [hyper.charm.land, .anthropic.com, api.openai.com]
+stateDir: /home/mia/.local/share/crush
+env:
+  CRUSH_DISABLE_METRICS: "1"
+  CRUSH_DISABLE_PROVIDER_AUTO_UPDATE: "1"
+  DO_NOT_TRACK: "1"
+requires: [node]
+verify: crush --version
+notes: >-
+  Crush talks to the provider you configure: add its domain to the allowlist if it is not among the defaults.
+  Metrics and the automatic provider list update are off. Only the data directory (keys, sessions) persists
+  between sessions, not ~/.config/crush. No enforced policy is available: a project's .crushrc is shell code
+  that Crush runs, and only the container's isolation counts.

@@ -1,0 +1,17 @@
+name: freebuff
+title: Freebuff
+install:
+  method: npm
+  package: "freebuff"
+bin: [freebuff]
+installDomains: [registry.npmjs.org]
+# backend, login and the native binary the launcher downloads on first start (sha256 from the npm package)
+runtimeDomains: [.codebuff.com, .freebuff.com]
+# credentials and the downloaded binary
+stateDir: /home/mia/.config/manicode
+requires: [node]
+notes: >-
+  Free and ad-supported: according to its README, messages, agent traces and files are used to run the service,
+  personalize ads and train models, and some models share data with third parties. Do not use it on code you
+  cannot disclose. On first start the launcher downloads the native binary from codebuff.com into the state
+  volume.

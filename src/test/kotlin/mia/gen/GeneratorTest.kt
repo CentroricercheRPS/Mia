@@ -195,7 +195,7 @@ class GeneratorTest {
     @Test
     fun `built-in descriptors are valid and install scripts`() {
         val all = registry.all().map { it.descriptor.name }
-        assertEquals(listOf("claude-code", "codex", "opencode", "aider"), all)
+        assertEquals(listOf("claude-code", "codex", "opencode", "aider", "qwen-code", "crush", "freebuff", "deepseek-harness", "agy", "grok"), all)
         val claude = registry.get("claude-code").descriptor
         assertEquals(InstallMethod.Npm, claude.install.method)
         val inst = Installer(Compose("demo", ProjectStore(home).paths("demo")))
@@ -206,6 +206,38 @@ class GeneratorTest {
         assertTrue(pip.contains("python3 -m venv '/opt/harness/aider/0.86.1'/venv"))
         assertTrue(pip.contains("'aider-chat==0.86.1'"))
         assertFailsWith<Exception> { inst.script(claude, "1.0; rm -rf /") }
+    }
+
+    @Test
+    fun `new harnesses - runtime versions, policy and non-interactive`() {
+        // DeepSeek Harness needs Node 24: added at 24, and a project pinned to Node 22 is refused
+        val dsh = project().copy(stacks = emptyList(), harness = HarnessRef("deepseek-harness", "0.2.2"))
+        assertTrue(gen.generate(dsh).files["agent/Dockerfile"]!!.contains("FROM node:24-bookworm-slim AS node"))
+        assertFailsWith<Exception> { gen.generate(dsh.copy(stacks = listOf(StackSelection("node", "22")))) }
+        assertFalse(registry.get("deepseek-harness").descriptor.interactive)
+
+        // Qwen Code: system settings with the secret read denials, valid JSON
+        val qwen = gen.generate(project().copy(harness = HarnessRef("qwen-code", "0.29.1"))).files
+        val settings = qwen["conf/etc/qwen-code/settings.json"]!!
+        kotlinx.serialization.json.Json.parseToJsonElement(settings)
+        assertTrue(settings.contains("\"Read(**/.env)\""))
+        assertEquals("qwen-code/0.29.1\n", qwen["conf/harness"])
+        // the policy targets of every known harness are links in the shared image
+        assertTrue(qwen["agent/Dockerfile"]!!.contains("'/etc/qwen-code/settings.json'"))
+
+        // Crush's postinstall fetches its binary from GitHub: allowed for the installer only
+        val crush = gen.generate(project().copy(harness = HarnessRef("crush", "0.104.0"))).files
+        assertTrue("github.com" in crush["proxy/install-domains.txt"]!!.lines())
+        assertFalse("github.com" in crush["proxy/allowed-domains.txt"]!!.lines())
+
+        // agy: installed by script from Google's release manifest, checksum verified; the download host is install-only
+        val inst = Installer(Compose("demo", ProjectStore(home).paths("demo")))
+        val agy = inst.script(registry.get("agy").descriptor, "1.5.21")
+        assertTrue(agy.contains("export PREFIX='/opt/harness/agy/1.5.21' VERSION='1.5.21'"))
+        assertTrue(agy.contains("sha512sum -c -"))
+        val agyFiles = gen.generate(project().copy(harness = HarnessRef("agy", "1.5.21"))).files
+        assertTrue("storage.googleapis.com" in agyFiles["proxy/install-domains.txt"]!!.lines())
+        assertFalse("storage.googleapis.com" in agyFiles["proxy/allowed-domains.txt"]!!.lines())
     }
 
     @Test

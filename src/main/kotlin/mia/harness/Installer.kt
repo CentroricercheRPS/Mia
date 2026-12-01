@@ -108,7 +108,11 @@ class Installer(private val compose: Compose) {
             InstallMethod.Binary, InstallMethod.Script -> {
                 val url = i.latestUrl ?: throw MiaException("For ${d.name}, specify the version to install (latestUrl is missing).")
                 if (!safeUrl.matches(url)) throw MiaException("Invalid latestUrl")
-                val v = capture("curl -fsSL ${shellQuote(url)}").lineSequence().map { it.trim().removePrefix("v") }.firstOrNull { it.isNotEmpty() }
+                val body = capture("curl -fsSL ${shellQuote(url)}")
+                // plain text (first line) or a JSON release manifest with a "version" field
+                val v = (if (body.trimStart().startsWith("{")) Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) else null)
+                    ?.removePrefix("v")
+                    ?: body.lineSequence().map { it.trim().removePrefix("v") }.firstOrNull { it.isNotEmpty() && !it.startsWith("{") }
                     ?: throw MiaException("No version found at $url")
                 LatestInfo(check(v, "version"), null)
             }

@@ -58,8 +58,10 @@ data class HarnessDescriptor(
     val stateDir: String? = null,
     val env: Map<String, String> = emptyMap(),
     val policy: List<PolicyFile> = emptyList(),
-    /** Runtimes required in the image (node, python, ...). */
+    /** Runtimes required in the image: "node", or with a minimum major version, "node>=24". */
     val requires: List<String> = emptyList(),
+    /** false for a harness with no terminal interface: the session offers only the shell (see notes). */
+    val interactive: Boolean = true,
     /** Command that prints the installed version. */
     val verify: String? = null,
     /** Default arguments for the interactive start. */
@@ -68,11 +70,18 @@ data class HarnessDescriptor(
     val notes: String? = null,
 ) {
     val command: String get() = bin.first()
+
+    /** [requires] parsed: runtime name -> minimum major version (null: any). */
+    val runtimes: List<Pair<String, Int?>>
+        get() = requires.map { r ->
+            val name = r.substringBefore(">=").trim()
+            name to r.substringAfter(">=", "").trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
+        }
 }
 
 /** Built-in descriptors (resources) + user ones (~/.mia/harnesses, .yaml files). User descriptors take precedence. */
 class HarnessRegistry(private val home: MiaHome) {
-    private val builtinNames = listOf("claude-code", "codex", "opencode", "aider")
+    private val builtinNames = listOf("claude-code", "codex", "opencode", "aider", "qwen-code", "crush", "freebuff", "deepseek-harness", "agy", "grok")
 
     data class Entry(val descriptor: HarnessDescriptor, val builtin: Boolean, val dir: File?)
 
@@ -129,6 +138,9 @@ class HarnessRegistry(private val home: MiaHome) {
                     }
                 }
                 InstallMethod.Script -> if (d.install.script.isNullOrBlank()) throw MiaException("$origin: install.script is required.")
+            }
+            d.requires.forEach {
+                if (!Regex("^[a-z0-9-]+(>=[0-9]+)?$").matches(it.replace(" ", ""))) throw MiaException("$origin: invalid runtime '$it' (e.g. node or node>=24).")
             }
             (d.installDomains + d.runtimeDomains).forEach { Domains.require(it) }
             d.policy.forEach { if (!it.target.startsWith("/") || it.target.contains("..")) throw MiaException("$origin: invalid policy target ${it.target}") }

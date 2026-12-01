@@ -5,7 +5,8 @@ choose which host folders to import and which agent path to bind each one to. Wh
 copied with **rsync** into the agent's volumes; when it ends you **review the commits** (with an editable message)
 **and the files**, and only what you approve goes back to the host.
 
-The harness is your choice (Claude Code, Codex, opencode, Aider or your own) and lives in a separate volume: you
+The harness is your choice (Claude Code, Codex, opencode, Aider, Qwen Code, Crush, Freebuff, DeepSeek Harness, Antigravity CLI, Grok Build or
+your own) and lives in a separate volume: you
 install, update or switch it without rebuilding the image. For each project you choose the network mode:
 **allowlist** or **open with domain logging**.
 

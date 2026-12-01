@@ -1,0 +1,26 @@
+name: qwen-code
+title: Qwen Code
+install:
+  method: npm
+  package: "@qwen-code/qwen-code"
+bin: [qwen]
+installDomains: [registry.npmjs.org]
+# Qwen OAuth (chat/portal) and the DashScope API (China and international endpoints)
+runtimeDomains: [.qwen.ai, dashscope.aliyuncs.com, dashscope-intl.aliyuncs.com]
+stateDir: /home/mia/.qwen
+env:
+  QWEN_HOME: /home/mia/.qwen
+  QWEN_USAGE_STATISTICS_ENABLED: "false"
+  QWEN_TELEMETRY_ENABLED: "false"
+  QWEN_CODE_MODELS_DEV_REFRESH: "off"
+policy:
+  # system settings: they take precedence over the user's and the project's settings
+  - target: /etc/qwen-code/settings.json
+    template: qwen-code-settings.json.mustache
+requires: ["node>=22"]
+verify: qwen --version
+notes: >-
+  System settings in /etc/qwen-code (the agent cannot change them): no auto-update, no usage statistics,
+  reading secrets denied. They take precedence over user and project settings for the keys they set, but are
+  not a hard lock: real isolation comes from the container. With another OpenAI-compatible provider, add its
+  domain to the allowlist.

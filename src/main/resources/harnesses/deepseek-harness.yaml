@@ -1,0 +1,20 @@
+name: deepseek-harness
+title: DeepSeek Harness
+install:
+  method: npm
+  package: "@deepseek-ai/dsh"
+bin: [dsh]
+installDomains: [registry.npmjs.org]
+runtimeDomains: [api.deepseek.com]
+stateDir: /home/mia/.dsh
+env:
+  DSH_HOME: /home/mia/.dsh
+  DSH_TELEMETRY_DISABLED: "1"
+requires: ["node>=24"]
+verify: dsh --version
+# no terminal interface ships with it: web UI (needs a port, which Mia never exposes) or headless jobs
+interactive: false
+notes: >-
+  DeepSeek Harness ships a web UI and a headless mode, no terminal interface. Mia does not expose ports, so
+  the session opens a shell where you run jobs with dsh --profile headless "task" (set DEEPSEEK_API_KEY first).
+  Adding plugins (dsh plugin) needs pnpm and the npm registry, which are not in the agent's allowlist.

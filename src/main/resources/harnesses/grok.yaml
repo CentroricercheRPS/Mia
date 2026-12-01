@@ -1,0 +1,18 @@
+name: grok
+title: Grok Build
+install:
+  method: npm
+  # the native binary comes from a per-platform npm package; postinstall links it beside the bin entry
+  package: "@xai-official/grok"
+bin: [grok]
+installDomains: [registry.npmjs.org]
+runtimeDomains: [.x.ai]
+stateDir: /home/mia/.grok
+env:
+  GROK_HOME: /home/mia/.grok
+requires: ["node>=20"]
+verify: grok --version
+notes: >-
+  xAI's terminal coding agent. Sign in with your Grok account (open the printed URL in the host's browser) or
+  set XAI_API_KEY. Its self-update cannot write to the read-only harness volume: update from the Harness screen.
+  No enforced policy is available: the container's isolation is what counts.
