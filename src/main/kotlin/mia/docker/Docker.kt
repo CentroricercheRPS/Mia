@@ -172,7 +172,7 @@ class SyncHelper(private val home: MiaHome) {
             paths.joinToString("") { "$it\u0000" }.toByteArray(Charsets.UTF_8)
 
         fun requireOk(r: ProcResult, what: String): ProcResult {
-            if (!r.ok) throw MiaException("$what failed: ${r.err.ifBlank { r.out }.trim().take(1500)}")
+            if (!r.ok) throw MiaException("$what failed: ${r.err.ifBlank { r.out }.trim().take(1500).ifBlank { "exit code ${r.code}, no output" }}")
             return r
         }
     }

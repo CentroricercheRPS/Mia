@@ -119,11 +119,13 @@ case "$cmd" in
              diff.external gpg.program sequence.editor include.path; do
       G config --file "$cfg" --unset-all "$k" 2>/dev/null || true
     done
-    for s in $(G config --file "$cfg" --name-only --get-regexp '^(credential|includeif|filter|url)\.' 2>/dev/null | sed -E 's/\.[^.]+$//' | sort -u); do
+    # "git config --get-regexp" exits with 1 when nothing matches: with pipefail that would end the script
+    # silently, so a lookup with no results counts as success
+    for s in $( { G config --file "$cfg" --name-only --get-regexp '^(credential|includeif|filter|url)\.' 2>/dev/null || true; } | sed -E 's/\.[^.]+$//' | sort -u); do
       G config --file "$cfg" --remove-section "$s" 2>/dev/null || true
     done
-    # credentials in remote URLs (https://user:token@host/...)
-    G config --file "$cfg" --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null | while read -r key url; do
+    # credentials in remote URLs (https://user:token@host/...); none when the repository has no remotes
+    { G config --file "$cfg" --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null || true; } | while read -r key url; do
       clean=$(printf '%s' "$url" | sed -E 's#^([a-z+]+://)[^/@]+@#\1#')
       if [ "$clean" != "$url" ]; then G config --file "$cfg" "$key" "$clean"; fi
     done
