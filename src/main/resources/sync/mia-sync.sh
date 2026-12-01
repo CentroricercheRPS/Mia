@@ -92,6 +92,12 @@ case "$cmd" in
     chmod 755 "$dst"
     ;;
 
+  # clear-tmp DIR: empties the agent's /tmp volume and restores the usual /tmp permissions
+  clear-tmp)
+    find "$1" -mindepth 1 -delete
+    chown 0:0 "$1"; chmod 1777 "$1"
+    ;;
+
   # chown-git DIR UID GID
   chown-git)
     [ -e "$1/.git" ] && chown -R "$2:$3" "$1/.git" || true

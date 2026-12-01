@@ -235,6 +235,7 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
     fun agentEnv(p: Project, stacks: List<Pair<StackModule, String>>): Map<String, String> {
         val env = LinkedHashMap<String, String>()
         env["HOME"] = "/home/mia"
+        env["TMPDIR"] = "/tmp"
         env["HTTPS_PROXY"] = "http://proxy:3128"
         env["HTTP_PROXY"] = "http://proxy:3128"
         env["https_proxy"] = "http://proxy:3128"
@@ -270,6 +271,9 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         }
         vol["conf"] = Volumes.conf(p.name) to true
         agentMounts += "conf:$CONF_DIR:ro"
+        // scratch space on disk (not RAM, not the container layer), emptied by Mia at every start
+        vol["tmp"] = Volumes.tmp(p.name) to true
+        agentMounts += "tmp:/tmp"
         vol["harness"] = global.harnessVolume to true
         agentMounts += "harness:/opt/harness:ro"
         if (h?.stateDir != null) {
@@ -481,6 +485,9 @@ object Volumes {
 
     /** Project configuration (policies, stack settings, verification script), read-only in the agent. */
     fun conf(project: String) = "mia-$project-conf"
+
+    /** The agent's /tmp: on disk, emptied at every start. */
+    fun tmp(project: String) = "mia-$project-tmp"
     fun folder(project: String, folder: String) = "mia-$project-f-$folder"
     fun proxyLog(project: String) = "mia-$project-proxylog"
     fun harnessState(harness: String) = "mia-hstate-$harness"

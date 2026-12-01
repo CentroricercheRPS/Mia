@@ -155,6 +155,7 @@ stateDir: /home/mia/.my-agent
 |---|---|---|
 | Agent working copy | volume `mia-<p>-f-<folder>` | project |
 | Project configuration | volume `mia-<p>-conf` | project |
+| Agent /tmp (on disk, emptied at every start) | volume `mia-<p>-tmp` | project |
 | Proxy log | volume `mia-<p>-proxylog` | project |
 | Containers, networks | compose project `mia-<p>` | project |
 | Dependency caches | volumes `mia-cache-<x>` (`mia-cache-u<uid>-<x>` for a non-default UID) | shared |
@@ -165,8 +166,8 @@ stateDir: /home/mia/.my-agent
 | Configuration and state | `~/.mia` (or `MIA_HOME`) | all |
 | Agent branches | `refs/remotes/agent/*` in the imported host repositories | project |
 
-**Delete** in the TUI stops the project and removes its configuration volume, and optionally its working copies
-and proxy log. Agent images no project uses any more are removed automatically; shared volumes are kept.
+**Delete** in the TUI stops the project and removes its configuration and /tmp volumes, and optionally its working
+copies and proxy log. Agent images no project uses any more are removed automatically; shared volumes are kept.
 
 To clear the shared caches: `docker volume ls -q | grep '^mia-cache-' | xargs -r docker volume rm`.
 To remove everything (after bringing back any pending work), stop every project, then remove the `mia-` volumes,

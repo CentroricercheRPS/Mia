@@ -62,6 +62,7 @@ class GeneratorTest {
         mounts.forEach { m -> assertFalse(m.startsWith(".") || m.startsWith("/") || m.contains(":\\"), "host mount in the agent: $m") }
         assertTrue("harness:/opt/harness:ro" in mounts)
         assertTrue("conf:/etc/mia/conf:ro" in mounts)
+        assertTrue("tmp:/tmp" in mounts)
         assertTrue("folder-app:/workspace/app" in mounts)
         assertTrue("cache-m2:/home/mia/.m2/repository" in mounts)
         assertTrue(mounts.none { it.contains("docker.sock") })
@@ -73,6 +74,8 @@ class GeneratorTest {
         assertEquals("true", vols.map("cache-m2").get<YamlScalar>("external")!!.content)
         assertEquals("mia-demo-conf", vols.map("conf").get<YamlScalar>("name")!!.content)
         assertEquals("true", vols.map("conf").get<YamlScalar>("external")!!.content)
+        assertEquals("mia-demo-tmp", vols.map("tmp").get<YamlScalar>("name")!!.content)
+        assertEquals("true", vols.map("tmp").get<YamlScalar>("external")!!.content)
         val otherUid = yaml(gen.generate(project().copy(agentUid = 10002, agentGid = 10002)).files["compose.yaml"]!!)
         assertEquals("mia-cache-u10002-m2", otherUid.map("volumes").map("cache-m2").get<YamlScalar>("name")!!.content)
 

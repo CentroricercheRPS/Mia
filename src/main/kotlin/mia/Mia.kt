@@ -79,6 +79,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         }
         // no user data: always removed
         runCatching { Docker.removeVolume(Volumes.conf(p.name)) }
+        runCatching { Docker.removeVolume(Volumes.tmp(p.name)) }
         runCatching { Docker.removeImage(Volumes.legacyAgentImage(p.name)) }
         store.delete(p.name)
         runCatching { pruneAgentImages() }
@@ -88,6 +89,16 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     fun pruneAgentImages() {
         val used = store.list().mapNotNull { runCatching { generator.agentImage(it) }.getOrNull() }.toSet()
         Docker.imageTags(Volumes.AGENT_REPO).filter { it !in used }.forEach { Docker.removeImage(it) }
+    }
+
+    /** Creates (or empties) the agent's /tmp volume: scratch space starts clean at every session. */
+    private fun clearTmp(p: Project) {
+        val vol = Volumes.tmp(p.name)
+        Docker.createVolume(vol, mapOf("mia.project" to p.name))
+        SyncHelper.requireOk(
+            helper.run(listOf(SyncHelper.volumeMount(vol, false)), listOf("clear-tmp", "/agent"), SyncHelper.Privilege.Write),
+            "Emptying the agent's /tmp",
+        )
     }
 
     /** Fills the project's configuration volume (read-only in the agent) from generated/conf. */
@@ -133,6 +144,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         p.folders.forEach { Docker.createVolume(Volumes.folder(p.name, it.name), mapOf("mia.project" to p.name)) }
         generator.cacheVolumeNames(p).forEach { Docker.createVolume(it, mapOf("mia.kind" to "cache")) }
         installConf(p)
+        clearTmp(p)
         progress.step("Building and starting the containers…")
         val code = compose(p).upBuild { progress.step(it) }
         if (code != 0) throw MiaException("docker compose up failed (exit code $code). Check the output.")

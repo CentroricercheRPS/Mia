@@ -96,6 +96,11 @@ done
 [ -w /usr/local/lib/mia/verify-sandbox.sh ] && ko "Verification script is writable" || true
 
 # --- Working folders
+tmp_free=$(df -Pk /tmp 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')
+if [ ! -w /tmp ]; then ko "/tmp is not writable"
+elif [ -n "$tmp_free" ] && [ "$tmp_free" -lt 2 ]; then warn "/tmp has only ${tmp_free} GB free: free space in Docker's disk"
+else pass "/tmp writable (${tmp_free:-?} GB free)"; fi
+
 for d in $AGENT_PATHS; do
   [ -d "$d" ] && [ -w "$d" ] && pass "Working folder $d is writable" || ko "Working folder $d missing or not writable"
   for s in .env .env.local; do [ -e "$d/$s" ] && warn "$d/$s exists: secrets should not enter the agent"; done
