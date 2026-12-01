@@ -113,6 +113,24 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         return verify(p)
     }
 
+    /** Whether the project's harness can run: checked before a session starts. */
+    sealed interface HarnessStatus {
+        data object NoHarness : HarnessStatus
+        data class Ready(val name: String, val version: String) : HarnessStatus
+
+        /** The project has a harness but no version was ever installed for it. */
+        data class NotInstalled(val name: String) : HarnessStatus
+
+        /** The project refers to a version that is not in the harness volume (removed, or another Docker host). */
+        data class Missing(val name: String, val version: String) : HarnessStatus
+    }
+
+    fun harnessStatus(p: Project): HarnessStatus {
+        val h = p.harness ?: return HarnessStatus.NoHarness
+        val v = h.version ?: return HarnessStatus.NotInstalled(h.name)
+        return if (v in harnessStore.versionsOf(h.name)) HarnessStatus.Ready(h.name, v) else HarnessStatus.Missing(h.name, v)
+    }
+
     fun harnessCommand(p: Project): List<String> {
         val h = p.harness ?: return listOf("bash")
         if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from the Harness screen.")

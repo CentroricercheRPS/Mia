@@ -96,4 +96,14 @@ class TuiSmokeTest {
         assertEquals("my-repo", wizard.fName.text)
         assertEquals("/workspace/my-repo", wizard.fAgent.text)
     }
+
+    @Test
+    fun `session offers to install a missing harness`() {
+        lateinit var session: SessionScreen
+        render({ SessionScreen(it, "demo").also { s -> session = s } }, after = { (it as SessionScreen).askInstall("codex", null, "codex is not installed yet.") })
+        val texts = generateSequence(listOf<dev.billionaire.widgets.Widget>(session.actions)) { level -> level.flatMap { it.children }.takeIf { it.isNotEmpty() } }
+            .flatten().filterIsInstance<dev.billionaire.widgets.Button>().map { it.label }.toList()
+        assertTrue(texts.any { it.contains("Install codex") }, "buttons: $texts")
+        assertTrue(texts.any { it.contains("shell only") }, "buttons: $texts")
+    }
 }

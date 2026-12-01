@@ -128,6 +128,17 @@ class GeneratorTest {
     }
 
     @Test
+    fun `harness not installed yet is neither on the PATH nor a sandbox failure`() {
+        val installed = gen.generate(project()).files
+        assertTrue(installed["agent/Dockerfile"]!!.contains("/opt/harness/claude-code/2.1.321/bin"))
+        assertTrue(installed["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("HARNESS_BIN=\"claude\""))
+
+        val notInstalled = gen.generate(project().copy(harness = HarnessRef("claude-code", null))).files
+        assertFalse(notInstalled["agent/Dockerfile"]!!.contains("harness-bin"))
+        assertTrue(notInstalled["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("HARNESS_BIN=\"\""))
+    }
+
+    @Test
     fun `project validation`() {
         assertFailsWith<Exception> { ProjectStore.validate(project().copy(name = "Name With Spaces")) }
         assertFailsWith<Exception> { ProjectStore.validate(project().copy(folders = listOf(FolderBinding("x", "/a", "/opt/harness/x")))) }

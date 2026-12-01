@@ -379,7 +379,8 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
             .replace("@@UID@@", p.agentUid.toString())
             .replace("@@PROBE_ALLOWED@@", probeAllowed.orEmpty())
             .replace("@@PROBE_INSTALL_ONLY@@", installOnly.orEmpty())
-            .replace("@@HARNESS_BIN@@", h?.command.orEmpty())
+            // only an installed harness is on the PATH; a missing one is reported by the session, not as a sandbox failure
+            .replace("@@HARNESS_BIN@@", if (p.harness?.version != null) h?.command.orEmpty() else "")
             .replace("@@POLICY_FILES@@", h?.policy?.joinToString(" ") { it.target }.orEmpty())
             .replace("@@AGENT_PATHS@@", p.folders.joinToString(" ") { it.agent })
     }

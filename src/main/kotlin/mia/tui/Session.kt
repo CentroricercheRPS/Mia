@@ -26,7 +26,7 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui) {
     private lateinit var p: Project
     private lateinit var log: TextArea
     private lateinit var stepLabel: Label
-    private lateinit var actions: Column
+    internal lateinit var actions: Column
 
     override fun build(): Widget = column(spacing = 1, padding = PAD) {
         p = mia.store.load(name)
@@ -37,6 +37,42 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     override fun onShow() {
+        stepLabel.text = "Checking the harness…"
+        ui.background({ mia.harnessStatus(p) }, onError = ::failed) { status ->
+            when (status) {
+                is Mia.HarnessStatus.NotInstalled -> askInstall(status.name, null, "${status.name} is not installed yet.")
+                is Mia.HarnessStatus.Missing -> askInstall(
+                    status.name, status.version,
+                    "${status.name} ${status.version} is not in the harness volume (it was removed, or this is another Docker host).",
+                )
+                else -> startSync()
+            }
+        }
+    }
+
+    /** The harness cannot run: install it now (latest, or the version the project refers to), or go on with a shell. */
+    internal fun askInstall(harness: String, version: String?, why: String) {
+        stepLabel.text = "$why Without it the session can only open a shell."
+        stepLabel.variant = LabelStyle.Warning
+        setActions {
+            button("&Install ${version?.let { "$harness $it" } ?: harness} and start", ButtonVariant.Primary) {
+                setActions { button("Please wait…") {} }
+                stepLabel.variant = LabelStyle.Accent
+                ui.background({ pr -> mia.installHarness(p, harness, version, use = true, progress = pr) }, onProgress = ::progress, onError = ::failed) { (np, v) ->
+                    p = np
+                    log.appendLine("$harness $v installed.")
+                    startSync()
+                }
+            }
+            button("Start with &shell only") { startSync() }
+            button("&Cancel") { ui.back() }
+        }
+    }
+
+    private fun startSync() {
+        setActions { button("&Cancel") { ui.back() } }
+        stepLabel.variant = LabelStyle.Accent
+        stepLabel.text = "Preparing…"
         ui.background({ pr -> mia.prepareSyncIn(p, pr) }, onProgress = ::progress, onError = ::failed) { prepared ->
             val conflicts = prepared.flatMap { pr -> pr.plan.conflicts.map { pr to it } }
             prepared.forEach { pr ->
@@ -125,7 +161,7 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui) {
         val cmd = runCatching { mia.harnessCommand(p) }
         val hName = p.harness?.name
         if (v.passed) {
-            stepLabel.text = "Sandbox ready. " + (if (cmd.isFailure) cmd.exceptionOrNull()!!.message else "When you close the harness, Mia opens the review of the changes.")
+            stepLabel.text = "Sandbox ready. " + (if (cmd.isFailure) cmd.exceptionOrNull()!!.message + " This session opens a shell only." else "When you close the harness, Mia opens the review of the changes.")
             stepLabel.variant = if (cmd.isFailure) LabelStyle.Warning else LabelStyle.Success
         } else {
             stepLabel.text = "The check found ${v.fail} failures: the sandbox may not be locked down as intended."
