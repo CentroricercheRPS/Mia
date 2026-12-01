@@ -74,6 +74,24 @@ case "$cmd" in
     chown "$2:$3" "$1"; chmod 755 "$1"
     ;;
 
+  # install-conf SRC DST: replaces the project configuration volume with SRC, root-owned and read-only for
+  # everyone else. SRC/harness holds "name/version" of the harness to put on the PATH (empty: none).
+  install-conf)
+    src="$1"; dst="$2"
+    find "$dst" -mindepth 1 -delete
+    cp -R -- "$src/." "$dst/"
+    rm -f -- "$dst/harness"
+    h=$(head -n1 "$src/harness" 2>/dev/null || true)
+    if [ -n "$h" ]; then
+      case "$h" in */*/*|*..*|/*|*/) echo "invalid harness: $h" >&2; exit 2;; */*) ;; *) echo "invalid harness: $h" >&2; exit 2;; esac
+      ln -s "/opt/harness/$h/bin" "$dst/harness-bin"
+    fi
+    chown -hR 0:0 "$dst"
+    chmod -R u=rwX,go=rX "$dst"
+    [ -f "$dst/usr/local/lib/mia/verify-sandbox.sh" ] && chmod 755 "$dst/usr/local/lib/mia/verify-sandbox.sh"
+    chmod 755 "$dst"
+    ;;
+
   # chown-git DIR UID GID
   chown-git)
     [ -e "$1/.git" ] && chown -R "$2:$3" "$1/.git" || true

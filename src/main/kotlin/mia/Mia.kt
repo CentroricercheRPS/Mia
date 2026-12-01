@@ -74,9 +74,34 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         if (removeVolumes) {
             p.folders.forEach { Docker.removeVolume(Volumes.folder(p.name, it.name)) }
             Docker.removeVolume(Volumes.proxyLog(p.name))
-            generator.effectiveStacks(p).flatMap { it.first.caches.keys }.forEach { Docker.removeVolume("mia-${p.name}-cache-$it") }
+            // per-project caches of earlier Mia versions; the shared mia-cache-* volumes stay
+            generator.effectiveStacks(p).flatMap { it.first.caches.keys }.forEach { Docker.removeVolume(Volumes.legacyCache(p.name, it)) }
         }
+        // no user data: always removed
+        runCatching { Docker.removeVolume(Volumes.conf(p.name)) }
+        runCatching { Docker.removeImage(Volumes.legacyAgentImage(p.name)) }
         store.delete(p.name)
+        runCatching { pruneAgentImages() }
+    }
+
+    /** Removes the agent images no project uses any more (e.g. after a stack change or a deletion). */
+    fun pruneAgentImages() {
+        val used = store.list().mapNotNull { runCatching { generator.agentImage(it) }.getOrNull() }.toSet()
+        Docker.imageTags(Volumes.AGENT_REPO).filter { it !in used }.forEach { Docker.removeImage(it) }
+    }
+
+    /** Fills the project's configuration volume (read-only in the agent) from generated/conf. */
+    private fun installConf(p: Project) {
+        val vol = Volumes.conf(p.name)
+        Docker.createVolume(vol, mapOf("mia.project" to p.name))
+        SyncHelper.requireOk(
+            helper.run(
+                listOf(SyncHelper.hostMount(java.io.File(paths(p).generated, "conf"), true), SyncHelper.volumeMount(vol, false)),
+                listOf("install-conf", "/host", "/agent"),
+                SyncHelper.Privilege.Write,
+            ),
+            "Installing the project configuration",
+        )
     }
 
     // ------------------------------------------------------------------ session
@@ -106,9 +131,12 @@ class Mia(val home: MiaHome = MiaHome.default()) {
             harnesses.get(h.name).descriptor.stateDir?.let { Docker.createVolume(Volumes.harnessState(h.name), mapOf("mia.harness" to h.name)) }
         }
         p.folders.forEach { Docker.createVolume(Volumes.folder(p.name, it.name), mapOf("mia.project" to p.name)) }
+        generator.cacheVolumeNames(p).forEach { Docker.createVolume(it, mapOf("mia.kind" to "cache")) }
+        installConf(p)
         progress.step("Building and starting the containers…")
         val code = compose(p).upBuild { progress.step(it) }
         if (code != 0) throw MiaException("docker compose up failed (exit code $code). Check the output.")
+        runCatching { pruneAgentImages() }
         progress.step("Verifying the sandbox…")
         return verify(p)
     }

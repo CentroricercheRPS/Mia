@@ -6,6 +6,7 @@ import mia.harness.Domains
 import mia.harness.HarnessRegistry
 import mia.project.FolderBinding
 import mia.project.GlobalConfig
+import mia.project.Mirror
 import mia.project.NetworkMode
 import mia.project.Project
 import mia.project.ProjectPaths
@@ -82,7 +83,11 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         val stacks = effectiveStacks(p)
         val hEntry = p.harness?.let { harnesses.get(it.name) }
 
-        // --- agent image
+        // --- agent image: depends only on the toolchain (stacks and UID), so projects can share it.
+        // Everything specific to the project goes into conf/, copied into a read-only volume at every start.
+        files["agent/Dockerfile"] = dockerfile(p, stacks)
+
+        // --- project configuration (volume mia-<p>-conf, root-owned, mounted read-only at CONF_DIR)
         val configFiles = LinkedHashMap<String, String>()
         stacks.forEach { (s, _) -> configFiles.putAll(s.configFiles(p.mirror)) }
         if (hEntry != null) {
@@ -95,9 +100,10 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
                     .compile(harnesses.policyTemplate(hEntry, pol)).execute(ctx)
             }
         }
-        configFiles["/usr/local/lib/mia/verify-sandbox.sh"] = verifyScript(p)
-        configFiles.forEach { (path, content) -> files["agent/files$path"] = content }
-        files["agent/Dockerfile"] = dockerfile(p, stacks, configFiles.keys)
+        configFiles[VERIFY_SCRIPT] = verifyScript(p)
+        configFiles.forEach { (path, content) -> files["conf$path"] = content }
+        // the helper turns this into the harness-bin link (only for an installed version)
+        files["conf/harness"] = p.harness?.takeIf { it.version != null }?.let { "${it.name}/${it.version}\n" }.orEmpty()
 
         // --- proxy
         files["proxy/Dockerfile"] = PROXY_DOCKERFILE
@@ -106,9 +112,27 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         files["proxy/squid-install.conf"] = squidConf(NetworkMode.Allowlist, "/etc/squid/install-domains.txt")
         files["proxy/install-domains.txt"] = domainsFile("Domains reachable ONLY by the harness installer.", installDomains(p))
 
-        files["compose.yaml"] = compose(p, stacks)
+        files["compose.yaml"] = compose(p, stacks, imageTag(files))
         return Output(files)
     }
+
+    /** Tag of the agent image: a hash of its build context, so projects with the same toolchain share it. */
+    private fun imageTag(files: Map<String, String>): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        files.filterKeys { it.startsWith("agent/") }.toSortedMap().forEach { (k, v) ->
+            md.update(k.toByteArray()); md.update(0); md.update(v.replace("\r\n", "\n").toByteArray()); md.update(0)
+        }
+        return Volumes.agentImage(md.digest().joinToString("") { "%02x".format(it) }.take(12))
+    }
+
+    /** The agent image this project uses (computed, nothing is written). */
+    fun agentImage(p: Project): String = imageTag(generate(p).files)
+
+    private fun cacheVolumes(p: Project, stacks: List<Pair<StackModule, String>> = effectiveStacks(p)): Map<String, String> =
+        stacks.flatMap { it.first.caches.entries }.associate { it.key to it.value }
+
+    /** Names of the shared cache volumes the project mounts. */
+    fun cacheVolumeNames(p: Project): List<String> = cacheVolumes(p).keys.map { Volumes.cache(it, p.agentUid) }
 
     fun write(p: Project, paths: ProjectPaths): List<String> = generate(p).writeTo(paths.generated)
 
@@ -121,21 +145,25 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         return patterns.map { "**/$it" }
     }
 
-    private fun dockerfile(p: Project, stacks: List<Pair<StackModule, String>>, configPaths: Collection<String>): String {
-        val h = p.harness
+    private fun dockerfile(p: Project, stacks: List<Pair<StackModule, String>>): String {
         val home = "/home/mia"
+        val known = harnesses.all().map { it.descriptor }
         val cacheDirs = stacks.flatMap { it.first.caches.values }.map { "$home/$it" }
-        val stateDir = h?.let { harnesses.get(it.name).descriptor.stateDir }
-        val agentDirs = p.folders.map { it.agent.trimEnd('/') }
-        val miaDirs = (cacheDirs + listOfNotNull(stateDir) + agentDirs).distinct()
-        // intermediate directories under home: owned by mia with the sticky bit, so mia cannot delete root-owned files
-        val homeParents = (cacheDirs + listOfNotNull(stateDir) + configPaths.filter { it.startsWith("$home/") })
+        // state directories of every known harness: the external hstate volume starts empty and takes its
+        // owner (mia) from the image directory it is mounted on
+        val stateDirs = known.mapNotNull { it.stateDir }
+        val miaDirs = (cacheDirs + stateDirs).distinct()
+        // fixed paths read by tools and harnesses: links into the project's read-only configuration volume
+        val links = (stacks.flatMap { it.first.configFiles(Mirror()).keys } + known.flatMap { d -> d.policy.map { it.target } } + VERIFY_SCRIPT)
+            .distinct().sorted()
+        // intermediate directories under home: owned by mia with the sticky bit, so mia cannot delete root-owned links
+        val homeParents = (miaDirs + links.filter { it.startsWith("$home/") })
             .flatMap { parentsUnder(it, home) }
             .distinct()
             .filter { it !in miaDirs }
-        val rootConfig = configPaths.joinToString(" ") { shellQuote(it) }
+        val linkDirs = links.map { it.substringBeforeLast('/') }.filter { !it.startsWith("$home/") && it != home }
         val sb = StringBuilder()
-        sb.appendLine("# Generated by Mia for project ${p.name}. Do not edit: regenerate from the TUI.")
+        sb.appendLine("# Generated by Mia: agent image shared by the projects with the same toolchain. Do not edit.")
         stacks.flatMap { (s, v) -> s.stages(v) }.distinct().forEach { sb.appendLine(it) }
         sb.appendLine()
         sb.appendLine("FROM ubuntu:noble")
@@ -165,23 +193,20 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
             """.trimIndent(),
         )
         sb.appendLine()
-        sb.appendLine("# --- fixed configuration (root-owned): stacks, harness policy, verification script")
-        sb.appendLine("COPY --chown=root:root files/ /")
-        val mkdirs = (miaDirs + homeParents + listOf("/workspace")).distinct().joinToString(" ") { shellQuote(it) }
+        sb.appendLine("# --- project configuration (stack settings, harness policy, verification script): root-owned links")
+        sb.appendLine("# into $CONF_DIR, a read-only volume Mia fills for each project. The project's harness is reached")
+        sb.appendLine("# through $CONF_DIR/harness-bin, a link to /opt/harness/<name>/<version>/bin.")
+        val mkdirs = (miaDirs + homeParents + linkDirs + listOf("/workspace", "/opt/mia")).distinct().joinToString(" ") { shellQuote(it) }
         sb.appendLine("RUN mkdir -p $mkdirs \\")
-        if (rootConfig.isNotEmpty()) sb.appendLine(" && chmod 644 $rootConfig && chmod 755 /usr/local/lib/mia/verify-sandbox.sh \\")
         if (homeParents.isNotEmpty()) sb.appendLine(" && chown mia:mia ${homeParents.joinToString(" ") { shellQuote(it) }} && chmod 1755 ${homeParents.joinToString(" ") { shellQuote(it) }} \\")
         if (miaDirs.isNotEmpty()) sb.appendLine(" && chown mia:mia ${miaDirs.joinToString(" ") { shellQuote(it) }} \\")
+        links.forEach { sb.appendLine(" && ln -sfn ${shellQuote("$CONF_DIR$it")} ${shellQuote(it)} \\") }
+        sb.appendLine(" && ln -sfn $CONF_DIR/harness-bin /opt/mia/harness-bin \\")
         sb.appendLine(" && chmod 755 /workspace")
-        if (h?.version != null) {
-            sb.appendLine()
-            sb.appendLine("# --- harness ${h.name} ${h.version}: installed in volume ${global.harnessVolume}, mounted read-only")
-            sb.appendLine("RUN mkdir -p /opt/mia && ln -s ${shellQuote("/opt/harness/${h.name}/${h.version}/bin")} /opt/mia/harness-bin")
-            sb.appendLine("ENV PATH=/opt/mia/harness-bin:\$PATH")
-        }
+        sb.appendLine("ENV PATH=/opt/mia/harness-bin:\$PATH")
         sb.appendLine()
         sb.appendLine("USER mia")
-        sb.appendLine("WORKDIR ${p.folders.firstOrNull()?.agent ?: "/workspace"}")
+        sb.appendLine("WORKDIR /workspace")
         sb.appendLine("ENTRYPOINT [\"/usr/bin/tini\", \"--\"]")
         sb.appendLine("CMD [\"sleep\", \"infinity\"]")
         return sb.toString()
@@ -218,7 +243,7 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         return env
     }
 
-    private fun compose(p: Project, stacks: List<Pair<StackModule, String>>): String {
+    private fun compose(p: Project, stacks: List<Pair<StackModule, String>>, image: String): String {
         val h = p.harness?.let { harnesses.get(it.name).descriptor }
         val vol = LinkedHashMap<String, Pair<String, Boolean>>() // key -> (real name, external)
         val agentMounts = ArrayList<String>()
@@ -227,11 +252,14 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
             vol[key] = Volumes.folder(p.name, f.name) to true
             agentMounts += "$key:${f.agent}"
         }
-        for ((s, _) in stacks) for ((suffix, path) in s.caches) {
+        // caches shared by every project (same UID): one download for all
+        for ((suffix, path) in cacheVolumes(p, stacks)) {
             val key = "cache-$suffix"
-            vol[key] = "mia-${p.name}-cache-$suffix" to false
+            vol[key] = Volumes.cache(suffix, p.agentUid) to true
             agentMounts += "$key:/home/mia/$path"
         }
+        vol["conf"] = Volumes.conf(p.name) to true
+        agentMounts += "conf:$CONF_DIR:ro"
         vol["harness"] = global.harnessVolume to true
         agentMounts += "harness:/opt/harness:ro"
         if (h?.stateDir != null) {
@@ -247,7 +275,8 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         y.appendLine("services:")
         y.appendLine("  agent:")
         y.appendLine("    build: { context: ./agent }")
-        y.appendLine("    image: ${q(Volumes.agentImage(p.name))}")
+        y.appendLine("    image: ${q(image)}")
+        y.appendLine("    working_dir: ${q(p.folders.firstOrNull()?.agent ?: "/workspace")}")
         y.appendLine("    init: false")
         y.appendLine("    networks: [sandbox]")
         y.appendLine("    depends_on: [proxy]")
@@ -279,7 +308,7 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         y.appendLine("  # that only allows the install domains. The agent is not on its network.")
         y.appendLine("  installer:")
         y.appendLine("    profiles: [install]")
-        y.appendLine("    image: ${q(Volumes.agentImage(p.name))}")
+        y.appendLine("    image: ${q(image)}")
         y.appendLine("    user: \"0:0\"")
         y.appendLine("    networks: [install]")
         y.appendLine("    depends_on: [proxy-install]")
@@ -386,6 +415,10 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
     }
 
     companion object {
+        /** Where the project's configuration volume is mounted (read-only) in the agent. */
+        const val CONF_DIR = "/etc/mia/conf"
+        const val VERIFY_SCRIPT = "/usr/local/lib/mia/verify-sandbox.sh"
+
         val PROXY_DOCKERFILE = """
             # Generated by Mia: Squid proxy shared by projects (configuration mounted read-only).
             FROM debian:bookworm-slim
@@ -419,8 +452,25 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
 
 /** Names of volumes, images and compose projects: a single source of truth. */
 object Volumes {
+    const val AGENT_REPO = "mia-agent"
+    const val DEFAULT_UID = 10001
+
     fun composeProject(project: String) = "mia-$project"
-    fun agentImage(project: String) = "mia-$project-agent:latest"
+
+    /** Agent image, named by the hash of its build context: shared by projects with the same toolchain. */
+    fun agentImage(hash: String) = "$AGENT_REPO:$hash"
+
+    /** Image name used before images were shared (removed with the project). */
+    fun legacyAgentImage(project: String) = "mia-$project-agent:latest"
+
+    /** Stack cache shared by every project; the UID is in the name because files belong to that user. */
+    fun cache(suffix: String, uid: Int) = if (uid == DEFAULT_UID) "mia-cache-$suffix" else "mia-cache-u$uid-$suffix"
+
+    /** Per-project caches used before caches were shared (removed with the project). */
+    fun legacyCache(project: String, suffix: String) = "mia-$project-cache-$suffix"
+
+    /** Project configuration (policies, stack settings, verification script), read-only in the agent. */
+    fun conf(project: String) = "mia-$project-conf"
     fun folder(project: String, folder: String) = "mia-$project-f-$folder"
     fun proxyLog(project: String) = "mia-$project-proxylog"
     fun harnessState(harness: String) = "mia-hstate-$harness"

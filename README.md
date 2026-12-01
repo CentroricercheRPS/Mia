@@ -93,7 +93,9 @@ These invariants are built into the generator and do not depend on configuration
   ports and always logs every request;
 - user `mia` with UID 10001, no sudo and no capabilities, with `no-new-privileges` and no `docker.sock`;
 - no host folder is mounted into the agent: volumes only. The generated configuration is not visible to the agent;
-- harness (`/opt/harness`) and harness policy (e.g. `/etc/claude-code/managed-settings.json`) are read-only;
+- harness (`/opt/harness`) and harness policy (e.g. `/etc/claude-code/managed-settings.json`) are read-only. The
+  policy, the stack settings and the verification script live in the project's `mia-<p>-conf` volume, filled by
+  Mia at every start, root-owned and mounted read-only; the image only holds links to them;
 - the harness installer has its own network and proxy, limited to the installation domains, and cannot see the
   project volumes. The npm or PyPI registry needed to install the harness does not end up in the agent's allowlist;
 - the sync helper runs without network and writes to the host only while applying approved changes;
@@ -134,9 +136,45 @@ stateDir: /home/mia/.my-agent
 - **Data leaving towards allowed domains**: the proxy filters by domain name; it does not read HTTPS content.
 - **DNS**: if verification reports that DNS resolves external names, exfiltration via DNS queries is theoretically
   possible.
+- **Shared caches**: the dependency caches (Maven, Gradle, npm, pip, Go, NuGet) are shared by all projects. An agent
+  can alter a cached artifact or Gradle distribution that another project's build then uses, since these tools do
+  not re-check what is already in the cache. If a project handles untrusted input, clear the caches afterwards
+  (see below).
 - **Shared kernel**: a container is not a VM. For truly untrusted input, run Mia in a dedicated VM.
 - **What you approve**: the sandbox protects you while the agent works. What you accept at the end of the session
   lands on the host and may eventually be executed (build, CI): at that point, your review is the protection.
+
+## What Mia creates, and how to remove it
+
+| Object | Name | Scope |
+|---|---|---|
+| Agent working copy | volume `mia-<p>-f-<folder>` | project |
+| Project configuration | volume `mia-<p>-conf` | project |
+| Proxy log | volume `mia-<p>-proxylog` | project |
+| Containers, networks | compose project `mia-<p>` | project |
+| Dependency caches | volumes `mia-cache-<x>` (`mia-cache-u<uid>-<x>` for a non-default UID) | shared |
+| Harnesses | volume `mia-harness` | shared |
+| Harness login and state | volumes `mia-hstate-<harness>` | shared |
+| Agent image | `mia-agent:<hash>`, one per toolchain (stacks + UID) | shared |
+| Proxy and sync helper images | `mia-proxy:latest`, `mia-sync:<hash>` | shared |
+| Configuration and state | `~/.mia` (or `MIA_HOME`) | all |
+| Agent branches | `refs/remotes/agent/*` in the imported host repositories | project |
+
+**Delete** in the TUI stops the project and removes its configuration volume, and optionally its working copies
+and proxy log. Agent images no project uses any more are removed automatically; shared volumes are kept.
+
+To clear the shared caches: `docker volume ls -q | grep '^mia-cache-' | xargs -r docker volume rm`.
+To remove everything (after bringing back any pending work), stop every project, then remove the `mia-` volumes,
+images and networks, `~/.mia`, and in each host repository the `refs/remotes/agent/*` refs:
+
+```sh
+for d in ~/.mia/projects/*/; do docker compose -f "$d/generated/compose.yaml" -p "mia-$(basename "$d")" --profile install down --remove-orphans; done
+docker volume ls -q | grep '^mia-' | xargs -r docker volume rm
+docker images --format '{{.Repository}}:{{.Tag}}' | grep '^mia-' | xargs -r docker rmi
+docker network ls --format '{{.Name}}' | grep '^mia-' | xargs -r docker network rm
+rm -rf ~/.mia
+git for-each-ref --format='%(refname)' refs/remotes/agent/ | xargs -r -n1 git update-ref -d   # in each repository
+```
 
 ## Layout
 

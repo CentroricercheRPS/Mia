@@ -44,6 +44,14 @@ object Docker {
 
     fun removeVolume(name: String): ProcResult = Proc.run(listOf(Docker.exe, "volume", "rm", name), timeoutSec = 120)
 
+    /** Tags ("repo:tag") of the local images of a repository. */
+    fun imageTags(repository: String): List<String> =
+        Proc.run(listOf(Docker.exe, "images", "--format", "{{.Repository}}:{{.Tag}}", repository), timeoutSec = 60)
+            .out.lines().map { it.trim() }.filter { it.startsWith("$repository:") && !it.endsWith(":<none>") }
+
+    /** Removes an image tag; fails harmlessly (ignored) when a container still uses it. */
+    fun removeImage(tag: String): ProcResult = Proc.run(listOf(Docker.exe, "rmi", tag), timeoutSec = 120)
+
     fun rootless(): Boolean =
         Proc.run(listOf(Docker.exe, "info", "--format", "{{json .SecurityOptions}}"), timeoutSec = 30).out.contains("rootless")
 
@@ -100,6 +108,8 @@ class SyncHelper(private val home: MiaHome) {
         // LF line endings even if the source was checked out on Windows
         File(dir, "mia-sync.sh").writeText(String(script, Charsets.UTF_8).replace("\r\n", "\n"))
         Proc.run(listOf(Docker.exe, "build", "-t", tag, dir.path), timeoutSec = 1800).orThrow("Building helper image $tag")
+        // helpers of previous Mia versions are no longer used
+        Docker.imageTags("mia-sync").filter { it != tag }.forEach { Docker.removeImage(it) }
         return tag
     }
 

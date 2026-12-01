@@ -61,8 +61,20 @@ class GeneratorTest {
         val mounts = agent.get<YamlNode>("volumes")!!.strings()
         mounts.forEach { m -> assertFalse(m.startsWith(".") || m.startsWith("/") || m.contains(":\\"), "host mount in the agent: $m") }
         assertTrue("harness:/opt/harness:ro" in mounts)
+        assertTrue("conf:/etc/mia/conf:ro" in mounts)
         assertTrue("folder-app:/workspace/app" in mounts)
+        assertTrue("cache-m2:/home/mia/.m2/repository" in mounts)
         assertTrue(mounts.none { it.contains("docker.sock") })
+        assertEquals("/workspace/app", agent.get<YamlScalar>("working_dir")!!.content)
+
+        // shared caches and the configuration volume are external: compose down -v never removes them
+        val vols = c.map("volumes")
+        assertEquals("mia-cache-m2", vols.map("cache-m2").get<YamlScalar>("name")!!.content)
+        assertEquals("true", vols.map("cache-m2").get<YamlScalar>("external")!!.content)
+        assertEquals("mia-demo-conf", vols.map("conf").get<YamlScalar>("name")!!.content)
+        assertEquals("true", vols.map("conf").get<YamlScalar>("external")!!.content)
+        val otherUid = yaml(gen.generate(project().copy(agentUid = 10002, agentGid = 10002)).files["compose.yaml"]!!)
+        assertEquals("mia-cache-u10002-m2", otherUid.map("volumes").map("cache-m2").get<YamlScalar>("name")!!.content)
 
         val nets = c.map("networks")
         assertEquals("true", nets.map("sandbox").get<YamlScalar>("internal")!!.content)
@@ -86,16 +98,39 @@ class GeneratorTest {
         assertTrue(df.contains("useradd -m -u 10001 -g 10001 -s /bin/bash mia"))
         assertTrue(df.contains("USER mia"))
         assertFalse(Regex("""install[^\n]*\bsudo\b""").containsMatchIn(df))
-        assertTrue(df.contains("ln -s '/opt/harness/claude-code/2.1.321/bin' /opt/mia/harness-bin"))
+        assertTrue(df.contains("ln -sfn /etc/mia/conf/harness-bin /opt/mia/harness-bin"))
+        assertTrue(df.contains("ln -sfn '/etc/mia/conf/etc/claude-code/managed-settings.json' '/etc/claude-code/managed-settings.json'"))
+        assertTrue(df.contains("ln -sfn '/etc/mia/conf/home/mia/.m2/settings.xml' '/home/mia/.m2/settings.xml'"))
+        assertFalse(df.contains("COPY files/") || df.contains("COPY --chown"), "the image holds no project files")
         assertTrue(df.contains("FROM eclipse-temurin:21-jdk-noble AS jdk"))
         // node is required by claude-code even if not chosen
         assertTrue(df.contains("FROM node:22-bookworm-slim AS node"))
-        val policy = out["agent/files/etc/claude-code/managed-settings.json"]!!
+        val policy = out["conf/etc/claude-code/managed-settings.json"]!!
         kotlinx.serialization.json.Json.parseToJsonElement(policy) // valid JSON
         assertTrue(policy.contains("\"Read(**/.env)\""))
         assertTrue(policy.contains("allowManagedHooksOnly"))
-        assertNotNull(out["agent/files/home/mia/.m2/settings.xml"])
-        assertNotNull(out["agent/files/usr/local/lib/mia/verify-sandbox.sh"])
+        assertNotNull(out["conf/home/mia/.m2/settings.xml"])
+        assertNotNull(out["conf/usr/local/lib/mia/verify-sandbox.sh"])
+        assertEquals("claude-code/2.1.321\n", out["conf/harness"])
+        assertTrue(out.keys.none { it.startsWith("agent/files") })
+    }
+
+    @Test
+    fun `agent image depends only on the toolchain`() {
+        fun image(p: Project) = yaml(gen.generate(p).files["compose.yaml"]!!).map("services").map("agent").get<YamlScalar>("image")!!.content
+        val base = image(project())
+        assertTrue(base.matches(Regex("mia-agent:[0-9a-f]{12}")))
+        val other = project().copy(
+            name = "other",
+            folders = listOf(FolderBinding("x", "/home/u/x", "/srv/x")),
+            harness = HarnessRef("codex", "0.50.0"),
+            network = NetworkConfig(NetworkMode.OpenLogged, emptyList()),
+            mirror = mia.project.Mirror("https://nexus.example.com/maven/"),
+        )
+        assertEquals(base, image(other))
+        assertEquals(base, gen.agentImage(other))
+        assertFalse(base == image(project().copy(stacks = listOf(StackSelection("java", "17")))))
+        assertFalse(base == image(project().copy(agentUid = 10002, agentGid = 10002)))
     }
 
     @Test
@@ -117,12 +152,12 @@ class GeneratorTest {
         assertTrue(conf.contains("access_log daemon:/var/log/squid/access.log mia"))
         // the installer stays on an allowlist even with the open network
         assertTrue(open["proxy/squid-install.conf"]!!.contains("http_access allow CONNECT allowed_domains"))
-        assertTrue(open["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("MODE=\"open-logged\""))
+        assertTrue(open["conf/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("MODE=\"open-logged\""))
     }
 
     @Test
     fun `verification script has no leftover placeholders`() {
-        val s = gen.generate(project()).files["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!
+        val s = gen.generate(project()).files["conf/usr/local/lib/mia/verify-sandbox.sh"]!!
         assertFalse(s.contains("@@"))
         assertTrue(s.contains("PROBE_INSTALL_ONLY=\"registry.npmjs.org\""))
     }
@@ -130,12 +165,12 @@ class GeneratorTest {
     @Test
     fun `harness not installed yet is neither on the PATH nor a sandbox failure`() {
         val installed = gen.generate(project()).files
-        assertTrue(installed["agent/Dockerfile"]!!.contains("/opt/harness/claude-code/2.1.321/bin"))
-        assertTrue(installed["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("HARNESS_BIN=\"claude\""))
+        assertEquals("claude-code/2.1.321\n", installed["conf/harness"])
+        assertTrue(installed["conf/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("HARNESS_BIN=\"claude\""))
 
         val notInstalled = gen.generate(project().copy(harness = HarnessRef("claude-code", null))).files
-        assertFalse(notInstalled["agent/Dockerfile"]!!.contains("harness-bin"))
-        assertTrue(notInstalled["agent/files/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("HARNESS_BIN=\"\""))
+        assertEquals("", notInstalled["conf/harness"])
+        assertTrue(notInstalled["conf/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("HARNESS_BIN=\"\""))
     }
 
     @Test
@@ -153,7 +188,7 @@ class GeneratorTest {
         val first = gen.generate(project()).writeTo(dir)
         assertTrue(first.contains("compose.yaml"))
         val noHarness = gen.generate(project().copy(harness = null)).writeTo(dir)
-        assertTrue(noHarness.any { it.startsWith("-agent/files/etc/claude-code") })
+        assertTrue(noHarness.any { it.startsWith("-conf/etc/claude-code") })
         assertTrue(gen.generate(project().copy(harness = null)).writeTo(dir).isEmpty())
     }
 
