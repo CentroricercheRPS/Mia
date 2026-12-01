@@ -244,6 +244,26 @@ class GeneratorTest {
     }
 
     @Test
+    fun `browser stack brings node, shm and no runtime domains`() {
+        val p = project().copy(stacks = listOf(StackSelection("browser", "1.65.1")), harness = null)
+        val out = gen.generate(p).files
+        val df = out["agent/Dockerfile"]!!
+        // node is added and installed before the browser that needs it
+        assertTrue(df.contains("FROM node:22-bookworm-slim AS node"))
+        assertTrue(df.indexOf("# --- Node.js") < df.indexOf("# --- Browser"))
+        assertTrue(df.contains("npm install -g --no-fund --no-audit 'playwright@1.65.1'"))
+        assertTrue(df.contains("playwright install --with-deps chromium"))
+        val agent = yaml(out["compose.yaml"]!!).map("services").map("agent")
+        assertEquals("1024m", agent.get<YamlScalar>("shm_size")!!.content)
+        assertEquals("/usr/local/bin/chromium", agent.map("environment").get<YamlScalar>("PUPPETEER_EXECUTABLE_PATH")!!.content)
+        // neither the browser nor the node it pulled in open domains to the agent
+        assertFalse("registry.npmjs.org" in out["proxy/allowed-domains.txt"]!!.lines())
+        // without the browser stack there is no shm_size
+        assertTrue(yaml(gen.generate(project()).files["compose.yaml"]!!).map("services").map("agent").get<YamlNode>("shm_size") == null)
+        assertTrue(out["conf/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("Headless Chromium works"))
+    }
+
+    @Test
     fun `binary descriptor without checksum is rejected`() {
         assertFailsWith<Exception> {
             HarnessRegistry.parse("name: x\ninstall: { method: binary, url: \"https://x.it/{version}\" }\nbin: [x]\n", "test")

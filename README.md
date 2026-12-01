@@ -119,6 +119,21 @@ network it also checks that requests end up in the log.
   allowlist mode knowing what is really needed.
 - In both modes, protocols that do not go through an HTTP proxy (git over ssh, raw TCP) do not work.
 
+## Browser
+
+The **browser** stack gives the agent a headless Chromium, installed with Playwright when the image is built
+(`chromium` on the PATH, `require('playwright')` works without installing it, `PUPPETEER_EXECUTABLE_PATH` and
+`CHROME_PATH` point to it). It adds Node if the project lacks it and raises `/dev/shm` to 1 GB.
+
+- Headless only: a visible browser would need a port open towards the host, which Mia never opens. The agent
+  shows you what it saw through screenshots or reports saved in the project, which come back with the review.
+- Chrome runs with `--no-sandbox`: its sandbox needs user namespaces or setuid, both unavailable in the container.
+  The container is the boundary.
+- A local dev server (`localhost`) works in both network modes. External sites follow the allowlist; to browse
+  freely use the open network, and every site visited ends up in the domain report.
+- Choose the stack version matching the project's `@playwright/test`: each Playwright version expects its own
+  Chromium build, and the agent cannot download another one.
+
 ## Harness
 
 The built-in YAML descriptors are in `src/main/resources/harnesses/`. To add one, put a file in

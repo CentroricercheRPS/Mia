@@ -46,8 +46,24 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         StackRegistry.get(s.name)?.let { it to (s.version ?: it.defaultVersion) }
     }
 
-    /** Effective stacks: the chosen ones plus the runtimes the harness requires. */
+    /**
+     * Effective stacks: the chosen ones plus the runtimes the harness and the stacks themselves need, ordered
+     * so a stack comes after the runtimes it builds on (e.g. node before the browser).
+     */
     fun effectiveStacks(p: Project): List<Pair<StackModule, String>> {
+        val chosen = withHarnessRuntimes(p).toMutableList()
+        val provided = chosen.flatMap { it.first.provides }.toMutableSet()
+        for ((s, _) in chosen.toList()) for (need in s.needs) {
+            if (need !in provided) {
+                val n = StackRegistry.get(need) ?: throw MiaException("Stack ${s.name} needs '$need', which Mia cannot install.")
+                chosen += n to n.defaultVersion
+                provided += n.provides
+            }
+        }
+        return chosen.sortedBy { it.first.needs.isNotEmpty() }
+    }
+
+    private fun withHarnessRuntimes(p: Project): List<Pair<StackModule, String>> {
         val chosen = stacksOf(p).toMutableList()
         val provided = chosen.flatMap { it.first.provides }.toMutableSet()
         val h = p.harness?.let { harnesses.get(it.name).descriptor }
@@ -300,6 +316,7 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         agentEnv(p, stacks).forEach { (k, v) -> y.appendLine("      $k: ${q(v)}") }
         y.appendLine("    cap_drop: [ALL]")
         y.appendLine("    security_opt: [\"no-new-privileges:true\"]")
+        stacks.mapNotNull { it.first.shmSizeMb }.maxOrNull()?.let { y.appendLine("    shm_size: \"${it}m\"") }
         y.appendLine("    pids_limit: ${p.resources.pids}")
         y.appendLine("    mem_limit: ${p.resources.memoryGb}g")
         y.appendLine("    cpus: ${p.resources.cpus}")

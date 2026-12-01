@@ -45,6 +45,12 @@ interface StackModule {
 
     /** Runtimes provided (for harness requirements: node, python, ...). */
     val provides: Set<String> get() = setOf(name)
+
+    /** Runtimes this stack builds on (e.g. node): added to the image before it if the project lacks them. */
+    val needs: List<String> get() = emptyList()
+
+    /** Minimum size of /dev/shm in the agent, in MB (Docker's default is 64). */
+    val shmSizeMb: Int? get() = null
 }
 
 internal fun mirrorHost(m: Mirror): String? = m.url?.let { runCatching { URI(it).host }.getOrNull() }
@@ -238,8 +244,58 @@ object DotnetStack : StackModule {
     override val sensitive = listOf("*.csproj", "*.fsproj", "*.sln", "Directory.Build.*", "Directory.Packages.props", "nuget.config", "NuGet.Config", "global.json")
 }
 
+/**
+ * Headless Chromium for the agent (tests, screenshots, scraping a local dev server), installed with Playwright
+ * at image build time: the agent cannot download browsers at runtime. Chrome's own sandbox cannot work in the
+ * container (no user namespaces without CAP_SYS_ADMIN, no setuid with no-new-privileges), so it runs with
+ * --no-sandbox: the container is the boundary, as for everything else.
+ */
+object BrowserStack : StackModule {
+    override val name = "browser"
+    override val title = "Browser (headless Chromium, Playwright)"
+    // Playwright versions: each one brings its own Chromium build; match the project's @playwright/test
+    override val versions = listOf("1.65.1", "1.64.1", "1.63.0")
+    override val markers = listOf("playwright.config.*", "puppeteer.config.*", ".puppeteerrc*")
+    override val needs = listOf("node")
+    override val shmSizeMb = 1024
+    override val provides = setOf("browser")
+
+    const val BROWSERS = "/opt/ms-playwright"
+
+    override fun dockerfile(version: String) = """
+        ENV PLAYWRIGHT_BROWSERS_PATH=$BROWSERS
+        RUN npm install -g --no-fund --no-audit 'playwright@$version' \
+         && playwright install --with-deps chromium \
+         && rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache \
+         && chmod -R a+rX $BROWSERS \
+         && chrome=${'$'}(find $BROWSERS -path '*chromium-*' -name chrome -type f | head -n1) \
+         && [ -n "${'$'}chrome" ] \
+         && printf '#!/bin/sh\n# Chromium from Playwright, without its own sandbox (the container is the sandbox)\nexec %s --no-sandbox "${'$'}@"\n' "${'$'}chrome" > /usr/local/bin/chromium \
+         && chmod 755 /usr/local/bin/chromium \
+         && chromium --headless --disable-gpu --dump-dom 'data:text/html,<p>ok</p>' | grep -q ok
+    """.trimIndent()
+
+    // nothing at runtime: the browsers are in the image; sites to visit go through the allowlist (or open mode)
+    override fun domains(mirror: Mirror) = emptyList<String>()
+    override val caches = emptyMap<String, String>()
+
+    override fun env(mirror: Mirror) = mapOf(
+        "PLAYWRIGHT_BROWSERS_PATH" to BROWSERS,
+        // a project's own playwright/puppeteer must not try to download browsers (blocked anyway)
+        "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD" to "1",
+        "PUPPETEER_SKIP_DOWNLOAD" to "true",
+        "PUPPETEER_EXECUTABLE_PATH" to "/usr/local/bin/chromium",
+        "CHROME_PATH" to "/usr/local/bin/chromium",
+        // scripts can require('playwright') without installing it
+        "NODE_PATH" to "/usr/local/lib/node_modules",
+    )
+
+    override val excludes = listOf("test-results/", "playwright-report/", "blob-report/", "playwright/.cache/")
+    override val sensitive = listOf("playwright.config.*", "puppeteer.config.*", ".puppeteerrc*")
+}
+
 object StackRegistry {
-    val all: List<StackModule> = listOf(JavaStack, NodeStack, PythonStack, GoStack, DotnetStack)
+    val all: List<StackModule> = listOf(JavaStack, NodeStack, PythonStack, GoStack, DotnetStack, BrowserStack)
 
     fun get(name: String): StackModule? = all.firstOrNull { it.name == name }
 

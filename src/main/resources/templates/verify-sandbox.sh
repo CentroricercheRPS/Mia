@@ -101,6 +101,12 @@ if [ ! -w /tmp ]; then ko "/tmp is not writable"
 elif [ -n "$tmp_free" ] && [ "$tmp_free" -lt 2 ]; then warn "/tmp has only ${tmp_free} GB free: free space in Docker's disk"
 else pass "/tmp writable (${tmp_free:-?} GB free)"; fi
 
+if command -v chromium >/dev/null 2>&1; then
+  if timeout 60 chromium --headless --disable-gpu --dump-dom 'data:text/html,<p>mia-browser-ok</p>' 2>/dev/null | grep -q mia-browser-ok; then
+    pass "Headless Chromium works"
+  else ko "Headless Chromium does not start (check /dev/shm and the image build)"; fi
+fi
+
 for d in $AGENT_PATHS; do
   [ -d "$d" ] && [ -w "$d" ] && pass "Working folder $d is writable" || ko "Working folder $d missing or not writable"
   for s in .env .env.local; do [ -e "$d/$s" ] && warn "$d/$s exists: secrets should not enter the agent"; done
