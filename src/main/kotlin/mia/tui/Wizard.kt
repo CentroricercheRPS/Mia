@@ -5,6 +5,7 @@ import dev.billionaire.checkBox
 import dev.billionaire.column
 import dev.billionaire.label
 import dev.billionaire.listView
+import dev.billionaire.pathField
 import dev.billionaire.radioGroup
 import dev.billionaire.render.ButtonVariant
 import dev.billionaire.row
@@ -18,6 +19,8 @@ import dev.billionaire.widgets.Dim
 import dev.billionaire.widgets.Label
 import dev.billionaire.widgets.LabelStyle
 import dev.billionaire.widgets.ListView
+import dev.billionaire.widgets.PathField
+import dev.billionaire.widgets.PathMode
 import dev.billionaire.widgets.RadioGroup
 import dev.billionaire.widgets.TextArea
 import dev.billionaire.widgets.TextField
@@ -45,9 +48,9 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
     private val folders = existing?.folders?.toMutableList() ?: mutableListOf()
     private lateinit var name: TextField
     private lateinit var folderList: ListView<FolderBinding>
-    private lateinit var fHost: TextField
-    private lateinit var fAgent: TextField
-    private lateinit var fName: TextField
+    internal lateinit var fHost: PathField
+    internal lateinit var fAgent: TextField
+    internal lateinit var fName: TextField
     private lateinit var fGit: RadioGroup
     private lateinit var fExclude: TextArea
     private lateinit var fGitignore: CheckBox
@@ -61,11 +64,12 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
     private lateinit var resLabel: Label
     private lateinit var mirror: TextField
     private lateinit var summary: Label
+    internal lateinit var tabView: dev.billionaire.widgets.TabView
     private val harnessNames = listOf<String?>(null) + mia.harnesses.all().map { it.descriptor.name }
 
     override fun build(): Widget = column(spacing = 1, padding = PAD) {
         header(title)
-        tabs {
+        tabView = tabs {
             height = Dim.Fill()
             onChange = { if (it == 6) summary.text = summaryText() }
             tab("1 Project", spacing = 1, padding = PAD) {
@@ -80,7 +84,14 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
                     height = Dim.Fixed(7)
                     onSelect = { _, f -> load(f) }
                 }
-                row(spacing = 1) { label("Host folder    "); fHost = textField("", "C:\\projects\\app") { width = Dim.Fill() } }
+                row(spacing = 1) {
+                    label("Host folder    ")
+                    fHost = pathField(PathMode.Directory, placeholder = "C:\\projects\\app   (Browse… or Ctrl+O)") {
+                        width = Dim.Fill()
+                        dialogTitle = "Host folder to import"
+                        onPicked = { picked(it.toFile()) }
+                    }
+                }
                 row(spacing = 1) { label("In the agent   "); fAgent = textField("", "/workspace/app") { width = Dim.Fill() } }
                 row(spacing = 1) { label("Short name     "); fName = textField("", "app") { width = Dim.Fill() } }
                 row(spacing = 2) {
@@ -156,6 +167,13 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
         fGit.selected = if (f.git == GitMode.In) 0 else 1
         fGitignore.checked = f.respectGitignore
         fExclude.text = f.exclude.joinToString("\n")
+    }
+
+    /** After choosing a host folder: suggest the short name and the agent path if still empty. */
+    private fun picked(dir: File) {
+        if (fName.text.isBlank()) fName.text = runCatching { Names.slug(dir.name) }.getOrDefault("")
+        if (fAgent.text.isBlank() && fName.text.isNotBlank()) fAgent.text = "/workspace/${fName.text.trim()}"
+        if (!File(dir, ".git").exists()) fGit.selected = 1
     }
 
     private fun clearFolderForm() {

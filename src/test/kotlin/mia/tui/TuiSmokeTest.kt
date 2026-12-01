@@ -3,6 +3,8 @@ package mia.tui
 import dev.billionaire.App
 import dev.billionaire.AppConfig
 import dev.billionaire.BackendPreference
+import dev.billionaire.core.Key
+import dev.billionaire.core.KeyEvent
 import dev.billionaire.testing.Offscreen
 import mia.Mia
 import mia.core.MiaHome
@@ -16,6 +18,8 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Screens build and render without a terminal (Docker is simulated as unavailable). */
@@ -40,14 +44,17 @@ class TuiSmokeTest {
     @AfterTest
     fun tearDown() { Proc.interceptor = null }
 
-    private fun render(screen: (Ui) -> Screen) {
+    private fun render(screen: (Ui) -> Screen, before: (Screen) -> Unit = {}, after: (Screen) -> Unit = {}) {
         val app = App("Mia", Ui.theme("dark"), AppConfig(backend = BackendPreference.Text))
         val ui = Ui(app, mia)
         val backend = Offscreen.textBackend(140, 40)
         val root = ui.rootWidget(HomeScreen(ui))
         val s = screen(ui)
         ui.push(s)
+        before(s)
         Offscreen.render(app, backend, root)
+        after(s)
+        Offscreen.render(app, backend)
         // -Dmia.screenshots=<dir> saves the screens as PNG files (to check the layout)
         System.getProperty("mia.screenshots")?.let { dir ->
             Offscreen.savePng(Offscreen.cellsToImage(backend.buffer, app.theme), java.io.File(dir, s.javaClass.simpleName + "-" + System.nanoTime() + ".png"))
@@ -68,5 +75,25 @@ class TuiSmokeTest {
         )
         for (s in screens) render(s)
         assertTrue(true)
+    }
+
+    @Test
+    fun `host folder opens a folder chooser and fills the form`() {
+        val chosen = Files.createTempDirectory("chooser").resolve("My Repo").also { Files.createDirectories(it) }
+        lateinit var wizard: WizardScreen
+        render({ WizardScreen(it, null).also { w -> wizard = w } }, before = { s ->
+            val w = s as WizardScreen
+            w.tabView.selectedIndex = 1
+            w.fHost.text = chosen.toString()
+        }, after = { (it as WizardScreen).fHost.browse() })
+        val app = wizard.fHost.attachedApp!!
+        assertTrue(app.dialogOpen, "Browse opens the chooser")
+        // Tab to the name field, Enter with nothing typed: selects the folder being shown
+        app.dispatch(KeyEvent(Key.Tab))
+        app.dispatch(KeyEvent(Key.Enter))
+        assertFalse(app.dialogOpen)
+        assertEquals(chosen.toAbsolutePath().normalize().toString(), wizard.fHost.text)
+        assertEquals("my-repo", wizard.fName.text)
+        assertEquals("/workspace/my-repo", wizard.fAgent.text)
     }
 }
