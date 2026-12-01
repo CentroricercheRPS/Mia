@@ -166,22 +166,30 @@ object NodeStack : StackModule {
 
 object PythonStack : StackModule {
     override val name = "python"
-    override val title = "Python (pip/venv)"
+    override val title = "Python (pip/venv/uv)"
     override val versions = listOf("3")
-    override val markers = listOf("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile")
+    override val markers = listOf("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "uv.lock")
 
+    const val UV_VERSION = "0.13.10"
+
+    // python3, venv and pip are in the base image; the stack adds uv, from PyPI at build time
     override fun dockerfile(version: String) = """
-        RUN apt-get update \
-         && apt-get install -y --no-install-recommends python3 python3-venv python3-pip python-is-python3 \
-         && rm -rf /var/lib/apt/lists/*
+        RUN python3 -m venv /opt/uv \
+         && /opt/uv/bin/pip install --no-cache-dir --disable-pip-version-check 'uv==$UV_VERSION' \
+         && ln -sf /opt/uv/bin/uv /opt/uv/bin/uvx /usr/local/bin/ \
+         && uv --version
     """.trimIndent()
 
     override fun domains(mirror: Mirror) = mirrorHost(mirror)?.let { listOf(it) } ?: listOf("pypi.org", "files.pythonhosted.org")
-    override val caches = mapOf("pip" to ".cache/pip")
+    override val caches = mapOf("pip" to ".cache/pip", "uv" to ".cache/uv")
 
     override fun env(mirror: Mirror) = buildMap {
         put("PIP_DISABLE_PIP_VERSION_CHECK", "1")
-        mirror.url?.let { put("PIP_INDEX_URL", it) }
+        // uv uses the Python in the image: it cannot download interpreters through the sandbox
+        put("UV_PYTHON_DOWNLOADS", "never")
+        put("UV_PYTHON_PREFERENCE", "only-system")
+        put("UV_LINK_MODE", "copy")
+        mirror.url?.let { put("PIP_INDEX_URL", it); put("UV_DEFAULT_INDEX", it) }
     }
 
     override val excludes = listOf(".venv/", "venv/", "__pycache__/", "*.pyc", ".pytest_cache/", ".mypy_cache/", ".tox/")

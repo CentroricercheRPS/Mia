@@ -134,6 +134,19 @@ class GeneratorTest {
         assertEquals(base, gen.agentImage(other))
         assertFalse(base == image(project().copy(stacks = listOf(StackSelection("java", "17")))))
         assertFalse(base == image(project().copy(agentUid = 10002, agentGid = 10002)))
+
+        // one image for everything: the stacks chosen at default versions do not change it
+        val none = project().copy(stacks = emptyList(), harness = null)
+        assertEquals(base, image(none))
+        assertEquals(base, image(project().copy(stacks = mia.stack.StackRegistry.all.map { StackSelection(it.name) })))
+        val df = gen.generate(none).files["agent/Dockerfile"]!!
+        for (stage in listOf("eclipse-temurin:21-jdk-noble", "node:22-bookworm-slim", "golang:1.24-bookworm", "dotnet/sdk:8.0-noble")) {
+            assertTrue(df.contains("FROM mcr.microsoft.com/$stage") || df.contains("FROM $stage"), "missing $stage")
+        }
+        assertTrue(df.contains("playwright install --with-deps chromium") && df.contains("'uv=="))
+        // ...but not their registries: nothing opened in the allowlist without the stacks
+        val allowed = gen.generate(none).files["proxy/allowed-domains.txt"]!!.lines()
+        assertTrue(listOf("registry.npmjs.org", "pypi.org", "repo.maven.apache.org", "proxy.golang.org").none { it in allowed })
     }
 
     @Test
@@ -261,6 +274,24 @@ class GeneratorTest {
         // without the browser stack there is no shm_size
         assertTrue(yaml(gen.generate(project()).files["compose.yaml"]!!).map("services").map("agent").get<YamlNode>("shm_size") == null)
         assertTrue(out["conf/usr/local/lib/mia/verify-sandbox.sh"]!!.contains("Headless Chromium works"))
+    }
+
+    @Test
+    fun `base image has python and the usual tools, the python stack adds uv`() {
+        val bare = gen.generate(project().copy(stacks = emptyList(), harness = null)).files
+        val df = bare["agent/Dockerfile"]!!
+        for (pkg in listOf("python3", "python3-venv", "build-essential", "git", "ripgrep", "fd-find", "jq", "sqlite3")) {
+            assertTrue(Regex("\\b${Regex.escape(pkg)}\\b").containsMatchIn(df), "missing $pkg")
+        }
+        assertTrue(df.contains("ln -sf /usr/bin/fdfind /usr/local/bin/fd"))
+        assertFalse("pypi.org" in bare["proxy/allowed-domains.txt"]!!.lines(), "PyPI only with the python stack")
+
+        val py = gen.generate(project().copy(stacks = listOf(StackSelection("python")), harness = null)).files
+        assertTrue(py["agent/Dockerfile"]!!.contains("'uv==${mia.stack.PythonStack.UV_VERSION}'"))
+        assertTrue("pypi.org" in py["proxy/allowed-domains.txt"]!!.lines())
+        val c = yaml(py["compose.yaml"]!!)
+        assertTrue("cache-uv:/home/mia/.cache/uv" in c.map("services").map("agent").get<YamlNode>("volumes")!!.strings())
+        assertEquals("never", c.map("services").map("agent").map("environment").get<YamlScalar>("UV_PYTHON_DOWNLOADS")!!.content)
     }
 
     @Test

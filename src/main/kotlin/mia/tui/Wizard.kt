@@ -108,7 +108,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
                 }
             }
             tab("3 Stacks", spacing = 1, padding = PAD) {
-                label("Toolchains installed in the agent image. Each brings its own domains (registries), caches and review rules.", LabelStyle.Muted) { wrap = true }
+                label("Every toolchain is already in the agent image. Choosing a stack opens its registries in the allowlist and adds its caches, settings and review rules. A version other than the default builds a variant of the image.", LabelStyle.Muted) { wrap = true }
                 for (s in StackRegistry.all) {
                     val sel = existing?.stacks?.firstOrNull { it.name == s.name }
                     row(spacing = 2) {

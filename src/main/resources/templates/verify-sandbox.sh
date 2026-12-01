@@ -101,6 +101,10 @@ if [ ! -w /tmp ]; then ko "/tmp is not writable"
 elif [ -n "$tmp_free" ] && [ "$tmp_free" -lt 2 ]; then warn "/tmp has only ${tmp_free} GB free: free space in Docker's disk"
 else pass "/tmp writable (${tmp_free:-?} GB free)"; fi
 
+missing=""
+for t in git curl python3 make gcc rg fd jq sqlite3; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+[ -z "$missing" ] && pass "Base tools present (git, python3, gcc, make, rg, fd, jq…)" || warn "Base tools missing:$missing"
+
 if command -v chromium >/dev/null 2>&1; then
   if timeout 60 chromium --headless --disable-gpu --dump-dom 'data:text/html,<p>mia-browser-ok</p>' 2>/dev/null | grep -q mia-browser-ok; then
     pass "Headless Chromium works"

@@ -119,11 +119,36 @@ network it also checks that requests end up in the log.
   allowlist mode knowing what is really needed.
 - In both modes, protocols that do not go through an HTTP proxy (git over ssh, raw TCP) do not work.
 
+## What the agent has
+
+There is **one agent image** for all projects: Ubuntu 24.04 with the tools a development agent reaches for (bash,
+git and git-lfs, curl and wget through the proxy, ripgrep, fd, jq, tree, patch, zip/unzip/xz/zstd, a C toolchain
+for native modules and wheels, **Python 3** with venv and pip, sqlite3, shellcheck, nano and vim) and **every
+toolchain** at its default version. The user is `mia`, with a disk-backed `/tmp`. It is large (a few GB) but
+built once and shared.
+
+Choosing a stack for a project does not change what is installed: it opens the stack's registries in the
+allowlist and adds its caches, environment, sync excludes and review rules. Choosing a version other than the
+default (or a harness that needs one, or a different UID) builds a variant of the image, shared by the projects
+that make the same choice.
+
+| Stack | In the image (default version first) | Registries opened by the stack |
+|---|---|---|
+| Java | JDK (21/17/25), Maven | Maven Central, Gradle |
+| Node.js | Node (22/24/20), npm, corepack (pnpm, yarn) | npm |
+| Python | uv (Python 3 is always there) | PyPI |
+| Go | Go (1.24/1.23) | Go proxy and checksum DB |
+| .NET | .NET SDK (8.0/9.0) | NuGet |
+| Browser | headless Chromium via Playwright | none |
+
+Without a stack its tools still run, but they cannot download anything: `pip install` needs the Python stack,
+`npm install` the Node stack, and so on (or a company mirror).
+
 ## Browser
 
 The **browser** stack gives the agent a headless Chromium, installed with Playwright when the image is built
 (`chromium` on the PATH, `require('playwright')` works without installing it, `PUPPETEER_EXECUTABLE_PATH` and
-`CHROME_PATH` point to it). It adds Node if the project lacks it and raises `/dev/shm` to 1 GB.
+`CHROME_PATH` point to it). It raises `/dev/shm` to 1 GB.
 
 - Headless only: a visible browser would need a port open towards the host, which Mia never opens. The agent
   shows you what it saw through screenshots or reports saved in the project, which come back with the review.
@@ -176,7 +201,7 @@ stateDir: /home/mia/.my-agent
 | Dependency caches | volumes `mia-cache-<x>` (`mia-cache-u<uid>-<x>` for a non-default UID) | shared |
 | Harnesses | volume `mia-harness` | shared |
 | Harness login and state | volumes `mia-hstate-<harness>` | shared |
-| Agent image | `mia-agent:<hash>`, one per toolchain (stacks + UID) | shared |
+| Agent image | `mia-agent:<hash>`: one for all, plus variants for non-default versions or UID | shared |
 | Proxy and sync helper images | `mia-proxy:latest`, `mia-sync:<hash>` | shared |
 | Configuration and state | `~/.mia` (or `MIA_HOME`) | all |
 | Agent branches | `refs/remotes/agent/*` in the imported host repositories | project |
