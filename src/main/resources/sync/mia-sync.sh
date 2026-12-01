@@ -3,7 +3,8 @@
 # Output goes to stdout: the helper never writes to host folders, except "copy" to /host
 # while applying changes approved by the user.
 set -euo pipefail
-export GIT_CONFIG_NOSYSTEM=1 HOME=/tmp
+# no system config; the only global config is the image's (safe.directory, see the Dockerfile)
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/etc/mia-sync.gitconfig HOME=/tmp
 G() { git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 
 cmd="${1:-}"; shift || true
