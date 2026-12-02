@@ -62,9 +62,9 @@ Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sour
 
 1. **New project.** The wizard asks for: name, folders to import (host → agent, `.git` handling, exclusions),
    stacks (detected from the folders), default harness, network, resources and an optional company repository mirror.
-2. **Harness → Install.** Each harness is installed into the `mia-harness` volume by an ephemeral container that can
-   reach only the installation domains. Versions are global: each harness has one active version, used by every
-   project from its next session (Update, Use and Rollback change it for all of them).
+2. **Harnesses → Install** (home screen). Each harness is installed into the `mia-harness` volume by an ephemeral
+   container that can reach only the installation domains. Versions are global: each harness has one active
+   version, used by every project from its next session (Update, Use and Rollback change it for all of them).
 3. **Start session.** You pick the harness for this session (the last one used comes first, or a shell only); it can
    differ from session to session, the work in the volumes does not depend on it. Mia syncs to the agent (with any
    conflicts for you to resolve), then builds, starts and verifies the sandbox. Finally it opens the harness in the
@@ -166,8 +166,7 @@ without downloading anything. The Java stack version only picks the default `JAV
 Different projects can run at the same time, each in its own Mia. On the same project, the Mia that started a
 session holds a lock (`~/.mia/projects/<p>/session.lock`, an OS file lock released when that Mia exits, even if
 it crashes) from **Start session** to the end of the review. Meanwhile another Mia can open a **Shell** in the
-running agent (or `mia shell <p>`), but not start a session, open the review, stop, edit or delete the project,
-or install, update or switch its harness.
+running agent (or `mia shell <p>`), but not start a session, open the review, stop, edit or delete the project.
 
 ## Browser
 
@@ -190,6 +189,10 @@ A project does not own a harness: it only remembers the last one used, proposed 
 version of each harness is in `~/.mia/config.yaml` (`harnessVersions`); project files of earlier Mia versions that
 pinned a version are moved there on first run (the most recently saved project wins). Switching harness recreates
 the container at the next start, with the network domains, policy and state volume of the new one.
+
+Installing does not involve any project: the installer runs from `~/.mia/installer`, with its own network and a proxy
+limited to the installation domains. **Harnesses → Mirror** sets the company npm/PyPI registry used for installs
+(`harnessMirror` in `config.yaml`; on the first run it is taken from the most recent project that had a mirror).
 
 The built-in YAML descriptors are in `src/main/resources/harnesses/`. To add one, put a file in
 `~/.mia/harnesses/<name>.yaml`:

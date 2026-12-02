@@ -32,6 +32,7 @@ class HomeScreen(ui: Ui) : Screen(ui) {
             button("&New project", ButtonVariant.Primary) { ui.push(WizardScreen(ui, null)) }
             button("&Open") { list.selectedItem?.let { open(it) } }
             button("&Delete") { list.selectedItem?.let { delete(it) } }
+            button("&Harnesses") { ui.push(HarnessScreen(ui)) }
             button("Dia&gnostics") { ui.push(DoctorScreen(ui)) }
             button("&Quit") { ui.quit() }
         }

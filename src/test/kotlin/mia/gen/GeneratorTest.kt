@@ -215,6 +215,16 @@ class GeneratorTest {
     }
 
     @Test
+    fun `the installer context needs no project folders`() {
+        val installer = Project(name = "_installer", harness = HarnessRef("claude-code"), mirror = mia.project.Mirror("https://nexus.example/npm/"))
+        val files = gen.generate(installer).files
+        val services = yaml(files["compose.yaml"]!!).map("services")
+        val env = services.map("installer").map("environment")
+        assertEquals("https://nexus.example/npm/", env.get<YamlScalar>("NPM_CONFIG_REGISTRY")!!.content)
+        assertTrue(files["proxy/install-domains.txt"]!!.contains("nexus.example"))
+    }
+
+    @Test
     fun `project validation`() {
         assertFailsWith<Exception> { ProjectStore.validate(project().copy(name = "Name With Spaces")) }
         assertFailsWith<Exception> { ProjectStore.validate(project().copy(folders = listOf(FolderBinding("x", "/a", "/opt/harness/x")))) }

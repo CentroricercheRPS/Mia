@@ -89,7 +89,7 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
             button("&Install ${version?.let { "$harness $it" } ?: harness} and start", ButtonVariant.Primary) {
                 setActions { button("Please wait…") {} }
                 stepLabel.variant = LabelStyle.Accent
-                ui.background({ pr -> mia.installHarness(p, harness, version, activate = true, progress = pr) }, onProgress = ::progress, onError = ::failed) { v ->
+                ui.background({ pr -> mia.installHarness(harness, version, activate = true, progress = pr) }, onProgress = ::progress, onError = ::failed) { v ->
                     log.appendLine("$harness $v installed.")
                     startSync()
                 }

@@ -18,9 +18,11 @@ import mia.network.DomainStat
 import mia.network.ProxyLog
 import mia.project.FolderBinding
 import mia.project.HarnessRef
+import mia.project.Mirror
 import mia.project.NetworkMode
 import mia.project.Project
 import mia.project.ProjectStore
+import mia.project.ProjectPaths
 import mia.stack.StackRegistry
 import mia.sync.AgentFolder
 import mia.sync.CommitDecision
@@ -99,9 +101,9 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     /** Builds the project's images only if their tag (a hash of the build context) does not exist yet. */
-    private fun buildImages(p: Project, progress: Progress) {
+    private fun buildImages(p: Project, progress: Progress, compose: Compose = compose(p)) {
         val images = mapOf("agent" to generator.agentImage(p), "proxy" to Generator.PROXY_IMAGE)
-        val code = compose(p).buildMissing(images) { progress.step(it) }
+        val code = compose.buildMissing(images) { progress.step(it) }
         if (code != 0) throw MiaException("Image build failed (exit code $code). Check the output.")
     }
 
@@ -189,7 +191,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     fun harnessCommand(p: Project): List<String> {
         val h = generator.resolveHarness(p).harness ?: return listOf("bash")
-        if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from the Harness tab.")
+        if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from Harnesses on the home screen.")
         val d = harnesses.get(h.name).descriptor
         if (!d.interactive) throw MiaException("${d.title} has no terminal interface: open the shell and run ${d.command} there (see the harness notes).")
         return listOf(d.command) + d.args
@@ -294,35 +296,29 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     // ------------------------------------------------------------------ harness
+    // Harnesses are global: installed once in the shared volume, with one active version each for every project.
+    // The installer runs in its own context (~/.mia/installer), not in a project.
 
-    /** The harness actions rewrite the project and its generated files: not while another Mia runs its session. */
-    private fun requireNoOtherSession(p: Project, action: String) {
-        if (locks.heldElsewhere(p.name)) throw MiaException("$action is not available: another Mia instance is running a session on ${p.name}. Try again when it has finished.")
-    }
+    /** Project name of the installer context: not a valid user project name, so it never collides with one. */
+    private val installerName = "_installer"
+    private val installerPaths get() = ProjectPaths(File(home.root, "installer"))
 
-    private fun installer(p: Project, progress: Progress): Installer {
-        requireNoOtherSession(p, "Installing or checking a harness")
-        regen(p)
+    /** The installer context for [name]: no folders, default toolchains, the harness mirror from the global config. */
+    private fun installerProject(name: String) =
+        Project(name = installerName, harness = HarnessRef(name, null), mirror = Mirror(global.harnessMirror))
+
+    private fun installer(name: String, progress: Progress): Installer {
+        val p = installerProject(name)
+        generator.write(p, installerPaths)
         harnessStore.ensure()
         progress.step("Checking the images (needed by the installer)…")
-        buildImages(p, progress)
-        return Installer(compose(p))
+        val compose = Compose(installerName, installerPaths)
+        buildImages(p, progress, compose)
+        return Installer(compose)
     }
 
-    /** The project using [name] for the installation only: domains and runtimes come from that harness. */
-    private fun withHarness(p: Project, name: String): Project = p.copy(harness = HarnessRef(name, null))
-
-    /** Runs [block] with an installer configured for [name]; the project's generated files are restored afterwards. */
-    private fun <T> withInstaller(p: Project, name: String, progress: Progress, block: (Installer) -> T): T {
-        try {
-            return block(installer(withHarness(p, name), progress))
-        } finally {
-            runCatching { regen(p) }
-        }
-    }
-
-    fun latestHarness(p: Project, name: String, progress: Progress): LatestInfo =
-        withInstaller(p, name, progress) { it.latest(harnesses.get(name).descriptor) }
+    fun latestHarness(name: String, progress: Progress): LatestInfo =
+        installer(name, progress).latest(harnesses.get(name).descriptor)
 
     /** Active version of a harness, shared by every project; null if none was ever installed. */
     fun activeVersion(name: String): String? = global.harnessVersions[name]
@@ -331,23 +327,26 @@ class Mia(val home: MiaHome = MiaHome.default()) {
      * Installs a version (the latest if null) in the shared volume. It becomes the active one when [activate] is set
      * or the harness had no active version yet.
      */
-    fun installHarness(p: Project, name: String, version: String?, activate: Boolean, progress: Progress): String {
-        val v = withInstaller(p, name, progress) { inst ->
-            val d = harnesses.get(name).descriptor
-            val v = version ?: inst.latest(d).version
-            inst.install(d, v, progress)
-            v
-        }
-        if (activate || activeVersion(name) == null) useHarness(p, name, v)
+    fun installHarness(name: String, version: String?, activate: Boolean, progress: Progress): String {
+        val inst = installer(name, progress)
+        val d = harnesses.get(name).descriptor
+        val v = version ?: inst.latest(d).version
+        inst.install(d, v, progress)
+        if (activate || activeVersion(name) == null) useHarness(name, v)
         return v
     }
 
     /** Makes [version] the active one for every project; it takes effect at each project's next session. */
-    fun useHarness(p: Project, name: String, version: String) {
-        requireNoOtherSession(p, "Switching the harness version")
+    fun useHarness(name: String, version: String) {
         if (version !in harnessStore.versionsOf(name)) throw MiaException("$name $version is not installed.")
         store.saveGlobal(global.copy(harnessVersions = global.harnessVersions + (name to version)))
-        regen(p)
+    }
+
+    /** Company mirror (npm/PyPI) used to install harnesses; null for the public registries. */
+    fun setHarnessMirror(url: String?) {
+        val u = url?.trim()?.ifEmpty { null }
+        if (u != null && !Regex("""^https?://[^\s"]+$""").matches(u)) throw MiaException("The mirror must be an http(s) URL.")
+        store.saveGlobal(global.copy(harnessMirror = u))
     }
 
     /** Installed version just before the active one. */
@@ -385,7 +384,9 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         val byAge = pinned.sortedByDescending { File(paths(it).dir, "project.yaml").lastModified() }
         val versions = global.harnessVersions.toMutableMap()
         byAge.forEach { p -> versions.putIfAbsent(p.harness!!.name, p.harness.version!!) }
-        store.saveGlobal(global.copy(harnessVersions = versions))
+        // installs used the project mirror: the most recent one becomes the harness mirror
+        val mirror = global.harnessMirror ?: byAge.firstNotNullOfOrNull { it.mirror.url }
+        store.saveGlobal(global.copy(harnessVersions = versions, harnessMirror = mirror))
         pinned.forEach { store.save(it.copy(harness = HarnessRef(it.harness!!.name, null))) }
     }
 

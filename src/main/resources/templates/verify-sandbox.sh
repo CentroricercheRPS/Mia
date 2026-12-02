@@ -87,7 +87,7 @@ else
 fi
 if [ -n "$HARNESS_BIN" ]; then
   command -v "$HARNESS_BIN" >/dev/null 2>&1 && pass "Harness available: $HARNESS_BIN" \
-    || ko "Harness $HARNESS_BIN not found on PATH: install it from the Harness screen"
+    || ko "Harness $HARNESS_BIN not found on PATH: install it from Harnesses on the home screen"
 fi
 for f in $POLICY_FILES; do
   if [ -f "$f" ] && [ ! -w "$f" ]; then pass "Policy present and read-only: $f"

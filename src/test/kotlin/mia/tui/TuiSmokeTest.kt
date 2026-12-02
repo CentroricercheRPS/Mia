@@ -69,6 +69,7 @@ class TuiSmokeTest {
             { WizardScreen(it, mia.store.load("demo")) },
             { ProjectScreen(it, "demo") },
             { DoctorScreen(it) },
+            { HarnessScreen(it) },
             { DomainReportScreen(it, "demo", null) },
             { SessionScreen(it, "demo") },
             { ReviewScreen(it, "demo") },

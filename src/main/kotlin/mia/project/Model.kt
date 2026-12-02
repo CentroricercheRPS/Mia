@@ -96,6 +96,8 @@ data class GlobalConfig(
     val harnessVolume: String = "mia-harness",
     /** Warn when the latest version of a harness was published less than N days ago. */
     val harnessMinAgeDays: Int = 14,
+    /** Company mirror (npm/PyPI registry URL) used only to install harnesses; null for the public registries. */
+    val harnessMirror: String? = null,
     /** Active version of each harness (name to version), used by every project. */
     val harnessVersions: Map<String, String> = emptyMap(),
     val theme: String = "dark",

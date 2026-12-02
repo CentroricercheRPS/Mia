@@ -25,5 +25,5 @@ notes: >-
   Google's terminal agent (successor of Gemini CLI). Sign in by opening the printed URL in the host's browser
   and pasting the code back, or use an API key: set "modelProvider": "gemini" in
   ~/.gemini/antigravity-cli/settings.json and export GEMINI_API_KEY. Only the latest release can be installed,
-  and its self-update cannot write to the read-only harness volume: update from the Harness screen. The runtime
+  and its self-update cannot write to the read-only harness volume: update from Harnesses on the home screen. The runtime
   domains are a best guess; if something is blocked, run once with the open network and promote what it needs.
