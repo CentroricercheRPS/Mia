@@ -318,6 +318,19 @@ class SyncOut(private val paths: ProjectPaths) {
             fail(accepted, outcomes, errors, "branch '$branch': your repository has staged changes. Commit or unstage them, then finish the session again.")
             return
         }
+        // uncommitted host changes to files the commits touch (often the very ones the agent received at the start and
+        // then committed): git refuses to overwrite them, so they are set aside and put back afterwards
+        val stashed = if (workDir == hg.dir) {
+            val touched = accepted.flatMap { hg.changedPathsOf(it.info.sha) }.toSet()
+            g.dirtyPaths().filter { it in touched }.sorted()
+        } else emptyList()
+        if (stashed.isNotEmpty()) {
+            val r = g.git("stash", "push", "--quiet", "--include-untracked", "-m", STASH_MESSAGE, "--", *stashed.toTypedArray())
+            if (!r.ok) {
+                fail(accepted, outcomes, errors, "branch '$branch': you have uncommitted changes to ${stashed.joinToString()} and setting them aside failed (${gitReason(r)}). Commit or stash them, then finish the session again.")
+                return
+            }
+        }
         try {
             var stopped = false
             for (c in accepted) {
@@ -328,7 +341,8 @@ class SyncOut(private val paths: ProjectPaths) {
                 if (!pick.ok) {
                     g.git("cherry-pick", "--abort").takeIf { !it.ok }?.let { g.git("reset", "--merge") }
                     outcomes[sha] = CommitOutcome.Failed
-                    errors += "${c.info.short} \"${c.info.subject}\" cannot be applied on '$branch' (conflict, or it depends on commits that were not accepted): stopped applying this branch."
+                    errors += "${c.info.short} \"${c.info.subject}\" cannot be applied on '$branch' (${gitReason(pick)}): it conflicts with the branch, " +
+                        "or depends on commits that were not accepted. Stopped applying this branch; its remaining commits stay pending for the next review."
                     stopped = true
                     continue
                 }
@@ -358,7 +372,36 @@ class SyncOut(private val paths: ProjectPaths) {
             }
         } finally {
             worktree?.let { hg.git("worktree", "remove", "--force", it.path); it.deleteRecursively() }
+            if (stashed.isNotEmpty()) restoreStash(g, stashed, errors)
         }
+    }
+
+    /**
+     * Puts back the changes set aside before applying the commits. Changes the agent's commits already contain merge
+     * cleanly. On a clash the files are left as in the branch and the changes stay in the stash: nothing is lost.
+     */
+    private fun restoreStash(g: HostGit, paths: List<String>, errors: MutableList<String>) {
+        if (g.git("stash", "pop", "--quiet").ok) return
+        for (p in paths) {
+            g.git("reset", "-q", "--", p)
+            if (g.git("cat-file", "-e", "HEAD:$p").ok) g.git("checkout", "-q", "HEAD", "--", p) else File(g.dir, p).delete()
+        }
+        errors += "Your uncommitted changes to ${paths.joinToString()} clash with the agent's commits: they are saved in the git stash " +
+            "(\"$STASH_MESSAGE\"). Run git stash pop in the repository and resolve the conflicts."
+    }
+
+    /** The lines of git's output that say why it failed. */
+    private fun gitReason(r: mia.core.ProcResult): String {
+        val lines = (r.err + "\n" + r.out).lines().map { it.trim() }.filter { it.isNotEmpty() }
+        // "error: Your local changes to the following files would be overwritten by merge:" is followed by the files
+        val i = lines.indexOfFirst { it.contains("would be overwritten") }
+        val files = if (i < 0) emptyList() else lines.drop(i + 1).takeWhile { !it.contains(':') && !it.startsWith("Please") && it != "Aborting" }
+        val main = lines.filter { it.startsWith("CONFLICT") || it.startsWith("error:") || it.startsWith("fatal:") } - "fatal: cherry-pick failed"
+        return (main.take(3) + files.take(5)).joinToString("; ").ifEmpty { lines.firstOrNull() ?: "unknown error" }
+    }
+
+    private companion object {
+        const val STASH_MESSAGE = "mia: uncommitted changes set aside while applying the agent's commits"
     }
 
     private fun fail(items: List<CommitItem>, outcomes: MutableMap<String, CommitOutcome>, errors: MutableList<String>, msg: String) {

@@ -140,6 +140,62 @@ class CommitReviewTest {
         assertEquals(1, git(s.host, "worktree", "list").lines().size)
     }
 
+    /** One agent commit on README.md over [initial], imported as in Mia; the host keeps [initial] committed. */
+    private fun readmeCommit(initial: String, agentContent: String): Pair<Setup, CommitItem> {
+        val s = setup()
+        commitFile(s.host, "README.md", initial, "readme")
+        git(s.agent, "pull", "-q", "--no-rebase", "--no-edit", "origin", "main")
+        File(s.agent, "README.md").writeText(agentContent)
+        git(s.agent, "commit", "-q", "-am", "agent readme")
+        val bundle = File(tmp, "agent2.bundle")
+        git(s.agent, "bundle", "create", bundle.path, "--branches")
+        s.hg.fetchBundle(bundle)
+        return s to CommitItem("main", s.hg.commit(git(s.agent, "rev-parse", "HEAD")), "")
+    }
+
+    private fun applyOne(s: Setup, c: CommitItem): Pair<CommitOutcome?, List<String>> {
+        val outcomes = LinkedHashMap<String, CommitOutcome>()
+        val errors = ArrayList<String>()
+        syncOut().applyBranch(s.hg, "main", listOf(c), mapOf(c.info.sha to CommitDecision.Accept(c.info.message)), SyncOut.AuthorMode.KeepAgent, "x <x@y>", outcomes, errors)
+        return outcomes[c.info.sha] to errors
+    }
+
+    @Test
+    fun `uncommitted host changes the agent committed do not block the commit`() {
+        // the user's work in progress went into the agent at the start, and the agent committed it with its own change
+        val (s, c) = readmeCommit("one\ntwo\n", "one\nuser wip\ntwo\nagent\n")
+        File(s.host, "README.md").writeText("one\nuser wip\ntwo\n")
+        val (outcome, errors) = applyOne(s, c)
+        assertEquals(CommitOutcome.Applied, outcome, errors.toString())
+        assertTrue(errors.isEmpty(), errors.toString())
+        assertEquals("one\nuser wip\ntwo\nagent\n", File(s.host, "README.md").readText())
+        assertEquals("", git(s.host, "status", "--porcelain"))
+        assertEquals("", git(s.host, "stash", "list"))
+    }
+
+    @Test
+    fun `uncommitted host changes elsewhere in the file are kept`() {
+        val (s, c) = readmeCommit("1\n2\n3\n4\n5\n6\n7\n8\n", "1\n2\n3\n4\n5\n6\n7\n8 agent\n")
+        File(s.host, "README.md").writeText("1 user\n2\n3\n4\n5\n6\n7\n8\n")
+        val (outcome, errors) = applyOne(s, c)
+        assertEquals(CommitOutcome.Applied, outcome, errors.toString())
+        assertEquals("1\n2\n3\n4\n5\n6\n7\n8 agent\n", git(s.host, "show", "HEAD:README.md") + "\n")
+        assertEquals("1 user\n2\n3\n4\n5\n6\n7\n8 agent\n", File(s.host, "README.md").readText(), "the user's change is still uncommitted")
+        assertEquals("", git(s.host, "stash", "list"))
+    }
+
+    @Test
+    fun `clashing uncommitted host changes stay in the stash`() {
+        val (s, c) = readmeCommit("one\n", "agent\n")
+        File(s.host, "README.md").writeText("user\n")
+        val (outcome, errors) = applyOne(s, c)
+        assertEquals(CommitOutcome.Applied, outcome)
+        assertTrue(errors.single().contains("git stash pop"), errors.toString())
+        assertEquals("agent\n", File(s.host, "README.md").readText())
+        assertEquals("", git(s.host, "status", "--porcelain"))
+        assertEquals("user\n", git(s.host, "show", "stash@{0}:README.md") + "\n")
+    }
+
     @Test
     fun `refuses when there are staged changes`() {
         val s = setup()

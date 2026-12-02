@@ -80,4 +80,9 @@ class HostGit(val dir: File) {
 
     fun changedPathsOf(sha: String): List<String> =
         git("show", "--name-only", "--no-renames", "--format=", sha).out.lines().filter { it.isNotBlank() }
+
+    /** Paths with uncommitted changes (index, working tree or untracked). */
+    fun dirtyPaths(): Set<String> =
+        git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames").out
+            .split('\u0000').filter { it.length > 3 }.map { it.substring(3) }.toSet()
 }
