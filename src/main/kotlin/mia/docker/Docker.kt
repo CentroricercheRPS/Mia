@@ -49,6 +49,8 @@ object Docker {
         Proc.run(listOf(Docker.exe, "images", "--format", "{{.Repository}}:{{.Tag}}", repository), timeoutSec = 60)
             .out.lines().map { it.trim() }.filter { it.startsWith("$repository:") && !it.endsWith(":<none>") }
 
+    fun imageExists(tag: String): Boolean = Proc.run(listOf(Docker.exe, "image", "inspect", tag), timeoutSec = 60).ok
+
     /** Removes an image tag; fails harmlessly (ignored) when a container still uses it. */
     fun removeImage(tag: String): ProcResult = Proc.run(listOf(Docker.exe, "rmi", tag), timeoutSec = 120)
 
@@ -77,7 +79,17 @@ class Compose(private val project: String, private val paths: ProjectPaths) {
         return r.ok && r.out.isNotBlank()
     }
 
-    fun upBuild(onLine: (String) -> Unit): Int = stream("up", "-d", "--build", "--remove-orphans", "agent", "proxy", onLine = onLine)
+    /**
+     * Builds the images (service to tag) that are not there yet. Tags are hashes of the build context, so an
+     * existing tag is already up to date: no build at every start.
+     */
+    fun buildMissing(images: Map<String, String>, onLine: (String) -> Unit): Int {
+        val missing = images.filterValues { !Docker.imageExists(it) }.keys
+        if (missing.isEmpty()) return 0
+        return stream("--profile", "install", "build", *missing.toTypedArray(), onLine = onLine)
+    }
+
+    fun up(onLine: (String) -> Unit): Int = stream("up", "-d", "--no-build", "--remove-orphans", "agent", "proxy", onLine = onLine)
 
     fun down(onLine: (String) -> Unit = {}): Int = stream("--profile", "install", "down", "--remove-orphans", onLine = onLine)
 

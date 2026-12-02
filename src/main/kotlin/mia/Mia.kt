@@ -89,6 +89,15 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     fun pruneAgentImages() {
         val used = store.list().mapNotNull { runCatching { generator.agentImage(it) }.getOrNull() }.toSet()
         Docker.imageTags(Volumes.AGENT_REPO).filter { it !in used }.forEach { Docker.removeImage(it) }
+        // proxy images of earlier Mia versions (including the old mia-proxy:latest)
+        Docker.imageTags(Generator.PROXY_REPO).filter { it != Generator.PROXY_IMAGE }.forEach { Docker.removeImage(it) }
+    }
+
+    /** Builds the project's images only if their tag (a hash of the build context) does not exist yet. */
+    private fun buildImages(p: Project, progress: Progress) {
+        val images = mapOf("agent" to generator.agentImage(p), "proxy" to Generator.PROXY_IMAGE)
+        val code = compose(p).buildMissing(images) { progress.step(it) }
+        if (code != 0) throw MiaException("Image build failed (exit code $code). Check the output.")
     }
 
     /** Creates (or empties) the agent's /tmp volume: scratch space starts clean at every session. */
@@ -145,8 +154,10 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         generator.cacheVolumeNames(p).forEach { Docker.createVolume(it, mapOf("mia.kind" to "cache")) }
         installConf(p)
         clearTmp(p)
-        progress.step("Building and starting the containers…")
-        val code = compose(p).upBuild { progress.step(it) }
+        progress.step("Checking the images…")
+        buildImages(p, progress)
+        progress.step("Starting the containers…")
+        val code = compose(p).up { progress.step(it) }
         if (code != 0) throw MiaException("docker compose up failed (exit code $code). Check the output.")
         runCatching { pruneAgentImages() }
         progress.step("Verifying the sandbox…")
@@ -282,9 +293,8 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     private fun installer(p: Project, progress: Progress): Installer {
         regen(p)
         harnessStore.ensure()
-        progress.step("Building the agent image (needed by the installer)…")
-        val code = compose(p).stream("build", "agent") { progress.step(it) }
-        if (code != 0) throw MiaException("Image build failed.")
+        progress.step("Checking the images (needed by the installer)…")
+        buildImages(p, progress)
         return Installer(compose(p))
     }
 

@@ -71,7 +71,7 @@ class Installer(private val compose: Compose) {
 
     /** Starts the installer proxy ("run" dependencies are disabled so the agent is not started). */
     private fun startInstallProxy() {
-        compose.run("--profile", "install", "up", "-d", "--build", "proxy-install", timeoutSec = 1800).orThrow("Starting the install proxy")
+        compose.run("--profile", "install", "up", "-d", "--no-build", "proxy-install", timeoutSec = 1800).orThrow("Starting the install proxy")
     }
 
     private fun stopInstallProxy() {

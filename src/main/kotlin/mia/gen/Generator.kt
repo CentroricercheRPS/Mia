@@ -336,7 +336,7 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         y.appendLine()
         y.appendLine("  proxy:")
         y.appendLine("    build: { context: ./proxy }")
-        y.appendLine("    image: \"mia-proxy:latest\"")
+        y.appendLine("    image: ${q(PROXY_IMAGE)}")
         y.appendLine("    networks: [sandbox, egress]")
         y.appendLine("    volumes:")
         y.appendLine("      - \"./proxy/squid.conf:/etc/squid/squid.conf:ro\"")
@@ -373,7 +373,7 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         y.appendLine()
         y.appendLine("  proxy-install:")
         y.appendLine("    profiles: [install]")
-        y.appendLine("    image: \"mia-proxy:latest\"")
+        y.appendLine("    image: ${q(PROXY_IMAGE)}")
         y.appendLine("    build: { context: ./proxy }")
         y.appendLine("    networks: [install, egress]")
         y.appendLine("    volumes:")
@@ -491,6 +491,12 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
              && chown proxy:proxy /run/squid /var/log/squid
             CMD ["sh", "-c", "chown proxy:proxy /var/log/squid && exec squid -N -d 1 -f /etc/squid/squid.conf"]
         """.trimIndent() + "\n"
+
+        const val PROXY_REPO = "mia-proxy"
+
+        /** Proxy image, named by the hash of its Dockerfile (the configuration is mounted, not copied). */
+        val PROXY_IMAGE: String = "$PROXY_REPO:" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest(PROXY_DOCKERFILE.toByteArray()).joinToString("") { "%02x".format(it) }.take(12)
 
         /** Safe YAML string: a JSON string is valid YAML. */
         fun q(s: String): String = jsonString(s)

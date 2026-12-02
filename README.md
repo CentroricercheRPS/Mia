@@ -216,7 +216,7 @@ stateDir: /home/mia/.my-agent
 | Harnesses | volume `mia-harness` | shared |
 | Harness login and state | volumes `mia-hstate-<harness>` | shared |
 | Agent image | `mia-agent:<hash>`: one for all, plus variants for non-default versions or UID | shared |
-| Proxy and sync helper images | `mia-proxy:latest`, `mia-sync:<hash>` | shared |
+| Proxy and sync helper images | `mia-proxy:<hash>`, `mia-sync:<hash>` | shared; built only when the tag is missing, old tags removed |
 | Configuration and state | `~/.mia` (or `MIA_HOME`) | all |
 | Agent branches | `refs/remotes/agent/*` in the imported host repositories | project |
 

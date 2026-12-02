@@ -119,6 +119,18 @@ class GeneratorTest {
     }
 
     @Test
+    fun `proxy image is named by its Dockerfile and shared by every project`() {
+        fun images(p: Project): List<String> {
+            val services = yaml(gen.generate(p).files["compose.yaml"]!!).map("services")
+            return listOf("proxy", "proxy-install").map { services.map(it).get<YamlScalar>("image")!!.content }
+        }
+        val base = images(project())
+        assertEquals(listOf(Generator.PROXY_IMAGE, Generator.PROXY_IMAGE), base)
+        assertTrue(Generator.PROXY_IMAGE.matches(Regex("mia-proxy:[0-9a-f]{12}")))
+        assertEquals(base, images(project(NetworkMode.OpenLogged).copy(name = "other")))
+    }
+
+    @Test
     fun `agent image depends only on the toolchain`() {
         fun image(p: Project) = yaml(gen.generate(p).files["compose.yaml"]!!).map("services").map("agent").get<YamlScalar>("image")!!.content
         val base = image(project())
