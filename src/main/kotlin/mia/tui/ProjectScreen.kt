@@ -69,9 +69,9 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
             tab("Harness", spacing = 1, padding = PAD) {
                 harnessInfo = label("", LabelStyle.Normal) { wrap = true }
                 harnessList = listView(emptyList(), { h ->
-                    val active = p.harness?.name == h.name && p.harness?.version == h.version
+                    val active = mia.activeVersion(h.name) == h.version
                     "%s %-14s %-14s installed %s".format(if (active) "●" else " ", h.name, h.version, h.installedAt)
-                }) { title = "Installed versions (shared volume)"; height = Dim.Fixed(8) }
+                }) { title = "Installed versions (shared by all projects)"; height = Dim.Fixed(8) }
                 row(spacing = 2) {
                     button("&Install…", ButtonVariant.Primary) { install() }
                     button("&Update") { update() }
@@ -105,7 +105,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
 
     private fun refreshState() {
         ui.background({ mia.isRunning(p) }, onError = { stateLabel.text = "Status: Docker not reachable" }) { running ->
-            val h = p.harness?.let { "${it.name} ${it.version ?: "(not installed)"}" } ?: "none"
+            val h = p.harness?.let { "${it.name} (last used)" } ?: "chosen at start"
             stateLabel.text = "Status: ${if (running) "● containers running" else "○ stopped"}   ·   network: ${p.network.mode.label}   ·   harness: $h"
         }
     }
@@ -152,25 +152,34 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     // ------------------------------------------------------------------ harness
+    // Versions are global: the active one of each harness is used by every project from its next session.
 
     private fun refreshHarness() {
         val d = p.harness?.let { runCatching { mia.harnesses.get(it.name).descriptor }.getOrNull() }
-        harnessInfo.text = if (d == null) "No harness configured: pick one with Edit, Harness tab."
-        else "Harness: ${d.title}, active version ${p.harness?.version ?: "none (install it)"}.\n${d.notes ?: ""}"
+        val versions = mia.global.harnessVersions
+        harnessInfo.text = buildString {
+            append("The harness is chosen when a session starts. Versions are shared by all projects: ● marks the active one of each harness. ")
+            append("Install, Update, Use and Rollback act on the harness of the selected row")
+            if (d != null) append(" (default: ${d.title}, the last one used here, active version ${versions[d.name] ?: "none"})")
+            append(".")
+            d?.notes?.let { append("\n").append(it) }
+        }
         ui.background({ mia.harnessStore.installed() }, onError = { harnessList.items = emptyList() }) { list -> harnessList.items = list }
     }
+
+    /** The harness the buttons act on: the selected row, otherwise the last one used in this project. */
+    private fun targetHarness(): String? = harnessList.selectedItem?.name ?: p.harness?.name
 
     private fun out(line: String) = harnessLog.appendLine(line)
 
     private fun install() {
         if (blockedByOtherSession(p.name, "Installing a harness")) return
         val names = mia.harnesses.all().map { it.descriptor.name }
-        ui.choose("Install harness", names, { n -> mia.harnesses.get(n).descriptor.title + "  ($n)" }) { n ->
-            ui.prompt("Version", "Version of $n to install (empty = latest).") { v ->
+        ui.choose("Install harness", names, { n -> mia.harnesses.get(n).descriptor.title + "  ($n)" + (mia.activeVersion(n)?.let { "  active $it" } ?: "") }) { n ->
+            ui.prompt("Version", "Version of $n to install (empty = latest). It becomes the active one for all projects if $n has none yet.") { v ->
                 harnessLog.text = ""
-                ui.background({ pr -> mia.installHarness(p, n, v.ifEmpty { null }, use = p.harness?.name == n || p.harness == null, progress = pr) }, onProgress = ::out) { (np, ver) ->
-                    p = np
-                    ui.message("$n $ver installed.", LabelStyle.Success)
+                ui.background({ pr -> mia.installHarness(p, n, v.ifEmpty { null }, activate = false, progress = pr) }, onProgress = ::out) { ver ->
+                    ui.message("$n $ver installed (active: ${mia.activeVersion(n)}).", LabelStyle.Success)
                     refreshHarness(); reload()
                 }
             }
@@ -179,17 +188,18 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
 
     private fun update() {
         if (blockedByOtherSession(p.name, "Updating the harness")) return
-        val h = p.harness ?: return ui.alert("Update", "The project has no harness.")
+        val name = targetHarness() ?: return ui.alert("Update", "Select an installed version of the harness to update.")
+        val current = mia.activeVersion(name)
         harnessLog.text = ""
-        ui.background({ pr -> mia.latestHarness(p, h.name, pr) }, onProgress = ::out) { latest ->
-            if (latest.version == h.version) { ui.alert("Update", "${h.name} is already at the latest version (${latest.version})."); return@background }
+        ui.background({ pr -> mia.latestHarness(p, name, pr) }, onProgress = ::out) { latest ->
+            if (latest.version == current) { ui.alert("Update", "$name is already at the latest version (${latest.version})."); return@background }
             val age = latest.ageDays()
             val minAge = mia.global.harnessMinAgeDays
             val warn = if (age != null && age < minAge) "\n\nWARNING: this version was published ${age} days ago. It is safer to prefer versions published at least $minAge days ago." else ""
-            ui.confirm("Update ${h.name}", "Install ${h.name} ${latest.version} next to ${h.version ?: "—"} and use it in this project?$warn", yes = "Install") { ok ->
+            ui.confirm("Update $name", "Install $name ${latest.version} next to ${current ?: "—"} and make it the active version for all projects?$warn", yes = "Install") { ok ->
                 if (!ok) return@confirm
-                ui.background({ pr -> mia.installHarness(p, h.name, latest.version, use = true, progress = pr) }, onProgress = ::out) { (np, ver) ->
-                    p = np; ui.message("${h.name} $ver active. Restart the session to use it.", LabelStyle.Success); refreshHarness(); reload()
+                ui.background({ pr -> mia.installHarness(p, name, latest.version, activate = true, progress = pr) }, onProgress = ::out) { ver ->
+                    ui.message("$name $ver active for all projects, from their next session.", LabelStyle.Success); refreshHarness(); reload()
                 }
             }
         }
@@ -197,19 +207,20 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
 
     private fun use(h: InstalledHarness) {
         if (blockedByOtherSession(p.name, "Switching the harness version")) return
-        ui.background({ mia.useHarness(p, h.name, h.version) }) { np ->
-            p = np; ui.message("${h.name} ${h.version} active: allowlist and image regenerated. Takes effect from the next session."); refreshHarness(); reload()
+        ui.background({ mia.useHarness(p, h.name, h.version) }) {
+            ui.message("${h.name} ${h.version} active for all projects, from their next session."); refreshHarness(); reload()
         }
     }
 
     private fun rollback() {
-        val prev = mia.previousVersion(p) ?: return ui.alert("Rollback", "No previous version installed.")
-        use(InstalledHarness(p.harness!!.name, prev, ""))
+        val name = targetHarness() ?: return ui.alert("Rollback", "Select an installed version of the harness to roll back.")
+        val prev = mia.previousVersion(name) ?: return ui.alert("Rollback", "No version of $name installed before the active one.")
+        use(InstalledHarness(name, prev, ""))
     }
 
     private fun removeVersion(h: InstalledHarness) {
         ui.confirm("Remove", "Remove ${h.name} ${h.version} from the shared volume?", yes = "Remove") { ok ->
-            if (ok) ui.background({ mia.removeHarnessVersion(p, h.name, h.version) }) { refreshHarness() }
+            if (ok) ui.background({ mia.removeHarnessVersion(h.name, h.version) }) { refreshHarness() }
         }
     }
 

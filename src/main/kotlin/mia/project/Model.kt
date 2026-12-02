@@ -52,6 +52,11 @@ data class NetworkConfig(
     val extraDomains: List<String> = emptyList(),
 )
 
+/**
+ * A harness. In project.yaml it is the last harness used (proposed at the next start); its version is global
+ * ([GlobalConfig.harnessVersions]). [version] is only filled in when resolved for a session, or in project files
+ * of earlier Mia versions (moved to the global configuration on first run).
+ */
 @Serializable
 data class HarnessRef(val name: String, val version: String? = null)
 
@@ -72,6 +77,7 @@ data class Project(
     val name: String,
     val folders: List<FolderBinding> = emptyList(),
     val stacks: List<StackSelection> = emptyList(),
+    /** Last harness used: proposed when a session starts, another one can be chosen each time. */
     val harness: HarnessRef? = null,
     val network: NetworkConfig = NetworkConfig(),
     val resources: Resources = Resources(),
@@ -90,6 +96,8 @@ data class GlobalConfig(
     val harnessVolume: String = "mia-harness",
     /** Warn when the latest version of a harness was published less than N days ago. */
     val harnessMinAgeDays: Int = 14,
+    /** Active version of each harness (name to version), used by every project. */
+    val harnessVersions: Map<String, String> = emptyMap(),
     val theme: String = "dark",
 )
 

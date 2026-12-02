@@ -202,6 +202,19 @@ class GeneratorTest {
     }
 
     @Test
+    fun `the harness version is global and the project only names the harness`() {
+        val global = Generator(registry, GlobalConfig(harnessVersions = mapOf("claude-code" to "2.2.0", "codex" to "0.60.0")))
+        val named = project().copy(harness = HarnessRef("claude-code", null))
+        assertEquals("claude-code/2.2.0\n", global.generate(named).files["conf/harness"])
+        // a version left in an old project file does not override the global one
+        assertEquals("claude-code/2.2.0\n", global.generate(project()).files["conf/harness"])
+        assertEquals("codex/0.60.0\n", global.generate(named.copy(harness = HarnessRef("codex"))).files["conf/harness"])
+        // a harness never installed has no version
+        assertEquals("", global.generate(named.copy(harness = HarnessRef("aider"))).files["conf/harness"])
+        assertEquals("", global.generate(named.copy(harness = null)).files["conf/harness"])
+    }
+
+    @Test
     fun `project validation`() {
         assertFailsWith<Exception> { ProjectStore.validate(project().copy(name = "Name With Spaces")) }
         assertFailsWith<Exception> { ProjectStore.validate(project().copy(folders = listOf(FolderBinding("x", "/a", "/opt/harness/x")))) }

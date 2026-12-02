@@ -113,7 +113,12 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         return Domains.normalize(h.installDomains + mirror)
     }
 
-    fun generate(p: Project): Output {
+    /** The project with its harness at the globally active version (the project only remembers which harness). */
+    fun resolveHarness(p: Project): Project =
+        p.harness?.let { h -> p.copy(harness = h.copy(version = global.harnessVersions[h.name] ?: h.version)) } ?: p
+
+    fun generate(project: Project): Output {
+        val p = resolveHarness(project)
         val files = LinkedHashMap<String, String>()
         val stacks = effectiveStacks(p)
         val hEntry = p.harness?.let { harnesses.get(it.name) }

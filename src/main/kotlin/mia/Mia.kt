@@ -45,6 +45,10 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     val generator get() = Generator(harnesses, global)
     val harnessStore get() = HarnessStore(helper, global.harnessVolume)
 
+    init {
+        runCatching { moveHarnessVersionsToGlobal() }
+    }
+
     fun paths(p: Project) = store.paths(p.name)
     fun compose(p: Project) = Compose(p.name, paths(p))
 
@@ -178,14 +182,14 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     fun harnessStatus(p: Project): HarnessStatus {
-        val h = p.harness ?: return HarnessStatus.NoHarness
+        val h = generator.resolveHarness(p).harness ?: return HarnessStatus.NoHarness
         val v = h.version ?: return HarnessStatus.NotInstalled(h.name)
         return if (v in harnessStore.versionsOf(h.name)) HarnessStatus.Ready(h.name, v) else HarnessStatus.Missing(h.name, v)
     }
 
     fun harnessCommand(p: Project): List<String> {
-        val h = p.harness ?: return listOf("bash")
-        if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from the Harness screen.")
+        val h = generator.resolveHarness(p).harness ?: return listOf("bash")
+        if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from the Harness tab.")
         val d = harnesses.get(h.name).descriptor
         if (!d.interactive) throw MiaException("${d.title} has no terminal interface: open the shell and run ${d.command} there (see the harness notes).")
         return listOf(d.command) + d.args
@@ -306,45 +310,83 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     /** The project using [name] for the installation only: domains and runtimes come from that harness. */
-    private fun withHarness(p: Project, name: String): Project =
-        if (p.harness?.name == name) p else p.copy(harness = HarnessRef(name, null))
+    private fun withHarness(p: Project, name: String): Project = p.copy(harness = HarnessRef(name, null))
 
-    fun latestHarness(p: Project, name: String, progress: Progress): LatestInfo {
-        val tmp = withHarness(p, name)
-        return installer(tmp, progress).latest(harnesses.get(name).descriptor)
+    /** Runs [block] with an installer configured for [name]; the project's generated files are restored afterwards. */
+    private fun <T> withInstaller(p: Project, name: String, progress: Progress, block: (Installer) -> T): T {
+        try {
+            return block(installer(withHarness(p, name), progress))
+        } finally {
+            runCatching { regen(p) }
+        }
     }
 
-    fun installHarness(p: Project, name: String, version: String?, use: Boolean, progress: Progress): Pair<Project, String> {
-        val tmp = withHarness(p, name)
-        val inst = installer(tmp, progress)
-        val d = harnesses.get(name).descriptor
-        val v = version ?: inst.latest(d).version
-        inst.install(d, v, progress)
-        val updated = if (use || p.harness == null || p.harness.name == name && p.harness.version == null) useHarness(p, name, v) else { regen(p); p }
-        return updated to v
+    fun latestHarness(p: Project, name: String, progress: Progress): LatestInfo =
+        withInstaller(p, name, progress) { it.latest(harnesses.get(name).descriptor) }
+
+    /** Active version of a harness, shared by every project; null if none was ever installed. */
+    fun activeVersion(name: String): String? = global.harnessVersions[name]
+
+    /**
+     * Installs a version (the latest if null) in the shared volume. It becomes the active one when [activate] is set
+     * or the harness had no active version yet.
+     */
+    fun installHarness(p: Project, name: String, version: String?, activate: Boolean, progress: Progress): String {
+        val v = withInstaller(p, name, progress) { inst ->
+            val d = harnesses.get(name).descriptor
+            val v = version ?: inst.latest(d).version
+            inst.install(d, v, progress)
+            v
+        }
+        if (activate || activeVersion(name) == null) useHarness(p, name, v)
+        return v
     }
 
-    fun useHarness(p: Project, name: String, version: String): Project {
+    /** Makes [version] the active one for every project; it takes effect at each project's next session. */
+    fun useHarness(p: Project, name: String, version: String) {
         requireNoOtherSession(p, "Switching the harness version")
         if (version !in harnessStore.versionsOf(name)) throw MiaException("$name $version is not installed.")
-        val np = p.copy(harness = HarnessRef(name, version))
-        save(np)
-        return np
+        store.saveGlobal(global.copy(harnessVersions = global.harnessVersions + (name to version)))
+        regen(p)
     }
 
-    /** Previous installed version of the active harness. */
-    fun previousVersion(p: Project): String? {
-        val h = p.harness ?: return null
-        val vs = harnessStore.versionsOf(h.name)
-        val i = vs.indexOf(h.version)
+    /** Installed version just before the active one. */
+    fun previousVersion(name: String): String? {
+        val vs = harnessStore.versionsOf(name)
+        val i = vs.indexOf(activeVersion(name))
         return if (i > 0) vs[i - 1] else null
     }
 
-    fun removeHarnessVersion(p: Project, name: String, version: String) {
-        if (p.harness?.name == name && p.harness.version == version) throw MiaException("$name $version is used by this project: switch to another version before removing it.")
-        val inUse = store.list().filter { it.harness?.name == name && it.harness.version == version }.map { it.name }
-        if (inUse.isNotEmpty()) throw MiaException("$name $version is used by projects: ${inUse.joinToString()}")
+    fun removeHarnessVersion(name: String, version: String) {
+        if (activeVersion(name) == version) throw MiaException("$name $version is the active version: switch to another one before removing it.")
+        // a session started before a switch may still run an older version: it is in the project's conf
+        val running = store.list().filter { locks.holds(it.name) || locks.heldElsewhere(it.name) }.filter {
+            File(paths(it).generated, "conf/harness").takeIf { f -> f.isFile }?.readText()?.trim() == "$name/$version"
+        }
+        if (running.isNotEmpty()) throw MiaException("$name $version is in use by the session of ${running.joinToString { it.name }}: remove it when that session has finished.")
         harnessStore.remove(name, version)
+    }
+
+    /** Remembers the harness chosen for a session as the project's default for the next one. */
+    fun rememberHarness(p: Project, name: String): Project {
+        if (p.harness?.name == name && p.harness.version == null) return p
+        val np = p.copy(harness = HarnessRef(name, null))
+        store.save(np)
+        return np
+    }
+
+    /**
+     * Earlier Mia versions pinned the harness version in each project: it becomes the global active version (the
+     * most recently saved project wins when they disagree) and the projects keep only the harness name.
+     */
+    private fun moveHarnessVersionsToGlobal() {
+        val pinned = store.list().filter { it.harness?.version != null }
+        if (pinned.isEmpty()) return
+        val byAge = pinned.sortedByDescending { File(paths(it).dir, "project.yaml").lastModified() }
+        val versions = global.harnessVersions.toMutableMap()
+        byAge.forEach { p -> versions.putIfAbsent(p.harness!!.name, p.harness.version!!) }
+        store.saveGlobal(global.copy(harnessVersions = versions))
+        pinned.forEach { store.save(it.copy(harness = HarnessRef(it.harness!!.name, null))) }
     }
 
     // ------------------------------------------------------------------ host

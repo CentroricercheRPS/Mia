@@ -21,7 +21,7 @@ class HomeScreen(ui: Ui) : Screen(ui) {
         header("Mia", "Isolated environments for agents: folders synced with rsync, controlled network, harness of your choice.")
         list = listView(mia.store.list(), { p ->
             val state = when (running[p.name]) { true -> "● in session"; false -> "○ stopped"; null -> "…" }
-            val h = p.harness?.let { "${it.name} ${it.version ?: "(not installed)"}" } ?: "no harness"
+            val h = p.harness?.let { "last: ${it.name}" } ?: "harness chosen at start"
             "%-24s %-14s network: %-15s %s · %d folders".format(p.name, state, p.network.mode.label, h, p.folders.size)
         }) {
             title = "Projects"

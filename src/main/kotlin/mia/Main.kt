@@ -72,7 +72,7 @@ class StatusCommand : CliktCommand(name = "status") {
         echo("Project    ${p.name}")
         echo("Containers ${if (mia.isRunning(p)) "running" else "stopped"}")
         echo("Network    ${p.network.mode.label}")
-        echo("Harness    ${p.harness?.let { "${it.name} ${it.version ?: "(not installed)"}" } ?: "none"}")
+        echo("Harness    ${p.harness?.let { "${it.name} (last used), active version ${mia.activeVersion(it.name) ?: "none"}" } ?: "chosen at start"}")
         val prepared = mia.prepareSyncOut(p, Progress { })
         for (pr in prepared) {
             echo("")

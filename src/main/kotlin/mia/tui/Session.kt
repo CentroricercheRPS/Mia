@@ -45,6 +45,29 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
 
     override fun onShow() {
         if (locked) return
+        chooseHarness()
+    }
+
+    /** The harness is chosen for each session; the last one used comes first. */
+    private fun chooseHarness() {
+        stepLabel.text = "Choose the harness for this session."
+        val last = p.harness?.name
+        val names = mia.harnesses.all().map { it.descriptor.name }.sortedBy { if (it == last) 0 else 1 }
+        val versions = mia.global.harnessVersions
+        fun label(n: String): String {
+            if (n == SHELL_ONLY) return "Shell only (no harness)"
+            val title = mia.harnesses.get(n).descriptor.title
+            val v = versions[n]?.let { "  $it" } ?: "  (not installed)"
+            return "$title$v" + if (n == last) "  · last used" else ""
+        }
+        ui.choose("Harness for this session", names + SHELL_ONLY, ::label, onCancel = { ui.back() }) { n ->
+            p = if (n == SHELL_ONLY) p.copy(harness = null) else mia.rememberHarness(p, n)
+            log.appendLine("Harness: ${label(n)}")
+            checkHarness()
+        }
+    }
+
+    private fun checkHarness() {
         stepLabel.text = "Checking the harness…"
         ui.background({ mia.harnessStatus(p) }, onError = ::failed) { status ->
             when (status) {
@@ -66,13 +89,12 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
             button("&Install ${version?.let { "$harness $it" } ?: harness} and start", ButtonVariant.Primary) {
                 setActions { button("Please wait…") {} }
                 stepLabel.variant = LabelStyle.Accent
-                ui.background({ pr -> mia.installHarness(p, harness, version, use = true, progress = pr) }, onProgress = ::progress, onError = ::failed) { (np, v) ->
-                    p = np
+                ui.background({ pr -> mia.installHarness(p, harness, version, activate = true, progress = pr) }, onProgress = ::progress, onError = ::failed) { v ->
                     log.appendLine("$harness $v installed.")
                     startSync()
                 }
             }
-            button("Start with &shell only") { startSync() }
+            button("Start with &shell only") { p = p.copy(harness = null); startSync() }
             button("&Cancel") { ui.back() }
         }
     }
@@ -165,7 +187,6 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
         log.appendLine("")
         log.appendLine("Sandbox check: ${v.ok} OK, ${v.warn} warnings, ${v.fail} failures")
         v.checks.forEach { log.appendLine("  %-6s %s".format(it.level, it.message)) }
-        p = mia.store.load(name)
         val cmd = runCatching { mia.harnessCommand(p) }
         val hName = p.harness?.name
         if (v.passed) {
@@ -188,5 +209,9 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
         val go = { ui.quit(Exit.Interactive(p, command, Route.Review(p.name))) }
         if (v.passed) go()
         else ui.confirm("Check failed", "The sandbox check reported failures. Open the agent anyway?", yes = "Open anyway") { if (it) go() }
+    }
+
+    private companion object {
+        const val SHELL_ONLY = ""
     }
 }

@@ -122,8 +122,8 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
                 button("Detect from &folders") { detect() }
             }
             tab("4 Harness", spacing = 1, padding = PAD) {
-                label("The harness is installed in a separate volume and mounted read-only: you can update or switch it without rebuilding the image.", LabelStyle.Muted) { wrap = true }
-                val titles = harnessNames.map { n -> n?.let { mia.harnesses.get(it).descriptor.title + "  ($it)" } ?: "None (shell only)" }
+                label("Default harness: proposed when a session starts, and you can pick another one each time (the last one used becomes the default). Harnesses live in a shared read-only volume, with one active version each for all projects.", LabelStyle.Muted) { wrap = true }
+                val titles = harnessNames.map { n -> n?.let { mia.harnesses.get(it).descriptor.title + "  ($it)" } ?: "None (choose at start)" }
                 harnessRadio = radioGroup(titles, harnessNames.indexOf(existing?.harness?.name).coerceAtLeast(0)) { updateNotes() }
                 harnessNotes = label("", LabelStyle.Muted) { wrap = true }
             }
@@ -236,7 +236,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
         val nm = Names.require(name.text.trim(), "Project name")
         if (existing == null && mia.store.exists(nm)) throw MiaException("A project named '$nm' already exists.")
         val hName = harnessNames.getOrNull(harnessRadio.selected)
-        val harness = hName?.let { HarnessRef(it, existing?.harness?.takeIf { e -> e.name == it }?.version) }
+        val harness = hName?.let { HarnessRef(it, null) }
         val stacks = stackChecks.filter { it.value.first.checked }.map { (n, p) ->
             StackSelection(n, p.second.text.trim().ifEmpty { null })
         }
@@ -261,7 +261,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
             appendLine("Folders    ${if (p.folders.isEmpty()) "none (add at least one)" else ""}")
             p.folders.forEach { appendLine("           ${it.host}  →  ${it.agent}") }
             appendLine("Stacks     ${mia.generator.effectiveStacks(p).joinToString { "${it.first.name} ${it.second}" }.ifEmpty { "none" }}")
-            appendLine("Harness    ${p.harness?.name ?: "none"}")
+            appendLine("Harness    ${p.harness?.name?.let { "$it (default, can change at each start)" } ?: "chosen at start"}")
             appendLine("Network    ${p.network.mode.label}")
             appendLine("Resources  ${p.resources.cpus} CPU, ${p.resources.memoryGb} GB")
             appendLine("User       mia (UID ${p.agentUid}), unprivileged")

@@ -61,11 +61,14 @@ Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sour
 `mia` opens the TUI:
 
 1. **New project.** The wizard asks for: name, folders to import (host → agent, `.git` handling, exclusions),
-   stacks (detected from the folders), harness, network, resources and an optional company repository mirror.
-2. **Harness → Install.** The harness is installed into the `mia-harness` volume by an ephemeral container that can
-   reach only the installation domains.
-3. **Start session.** Mia syncs to the agent (with any conflicts for you to resolve), then builds, starts and
-   verifies the sandbox. Finally it opens the harness in the terminal.
+   stacks (detected from the folders), default harness, network, resources and an optional company repository mirror.
+2. **Harness → Install.** Each harness is installed into the `mia-harness` volume by an ephemeral container that can
+   reach only the installation domains. Versions are global: each harness has one active version, used by every
+   project from its next session (Update, Use and Rollback change it for all of them).
+3. **Start session.** You pick the harness for this session (the last one used comes first, or a shell only); it can
+   differ from session to session, the work in the volumes does not depend on it. Mia syncs to the agent (with any
+   conflicts for you to resolve), then builds, starts and verifies the sandbox. Finally it opens the harness in the
+   terminal.
 4. When you exit the harness, Mia reopens the **review**:
    - **commits**: accept, with an editable message, or reject or defer. As the author you can keep the agent or use
      yourself with `Co-Authored-By`;
@@ -182,6 +185,11 @@ The **browser** stack gives the agent a headless Chromium, installed with Playwr
   Chromium build, and the agent cannot download another one.
 
 ## Harness
+
+A project does not own a harness: it only remembers the last one used, proposed at the next start. The active
+version of each harness is in `~/.mia/config.yaml` (`harnessVersions`); project files of earlier Mia versions that
+pinned a version are moved there on first run (the most recently saved project wins). Switching harness recreates
+the container at the next start, with the network domains, policy and state volume of the new one.
 
 The built-in YAML descriptors are in `src/main/resources/harnesses/`. To add one, put a file in
 `~/.mia/harnesses/<name>.yaml`:

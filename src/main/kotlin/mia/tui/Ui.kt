@@ -193,7 +193,7 @@ class Ui(val app: App, val mia: Mia) {
         app.focus(field)
     }
 
-    fun <T> choose(title: String, items: List<T>, render: (T) -> String, onPick: (T) -> Unit) {
+    fun <T> choose(title: String, items: List<T>, render: (T) -> String, onCancel: () -> Unit = {}, onPick: (T) -> Unit) {
         var picked: T? = null
         val d = dialog(title) {
             width = Dim.Fixed(dialogWidth())
@@ -207,7 +207,7 @@ class Ui(val app: App, val mia: Mia) {
                 button("Choose", ButtonVariant.Primary) { picked = lv.selectedItem; this@dialog.close() }
             }
         }
-        d.onClose = { picked?.let(onPick) }
+        d.onClose = { val p = picked; if (p != null) onPick(p) else onCancel() }
         app.showDialog(d)
     }
 
