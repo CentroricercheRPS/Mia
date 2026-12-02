@@ -163,6 +163,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     private fun out(line: String) = harnessLog.appendLine(line)
 
     private fun install() {
+        if (blockedByOtherSession(p.name, "Installing a harness")) return
         val names = mia.harnesses.all().map { it.descriptor.name }
         ui.choose("Install harness", names, { n -> mia.harnesses.get(n).descriptor.title + "  ($n)" }) { n ->
             ui.prompt("Version", "Version of $n to install (empty = latest).") { v ->
@@ -177,6 +178,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     private fun update() {
+        if (blockedByOtherSession(p.name, "Updating the harness")) return
         val h = p.harness ?: return ui.alert("Update", "The project has no harness.")
         harnessLog.text = ""
         ui.background({ pr -> mia.latestHarness(p, h.name, pr) }, onProgress = ::out) { latest ->
@@ -194,6 +196,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     private fun use(h: InstalledHarness) {
+        if (blockedByOtherSession(p.name, "Switching the harness version")) return
         ui.background({ mia.useHarness(p, h.name, h.version) }) { np ->
             p = np; ui.message("${h.name} ${h.version} active: allowlist and image regenerated. Takes effect from the next session."); refreshHarness(); reload()
         }

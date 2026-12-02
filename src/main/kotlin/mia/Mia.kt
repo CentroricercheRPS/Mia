@@ -291,7 +291,13 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     // ------------------------------------------------------------------ harness
 
+    /** The harness actions rewrite the project and its generated files: not while another Mia runs its session. */
+    private fun requireNoOtherSession(p: Project, action: String) {
+        if (locks.heldElsewhere(p.name)) throw MiaException("$action is not available: another Mia instance is running a session on ${p.name}. Try again when it has finished.")
+    }
+
     private fun installer(p: Project, progress: Progress): Installer {
+        requireNoOtherSession(p, "Installing or checking a harness")
         regen(p)
         harnessStore.ensure()
         progress.step("Checking the images (needed by the installer)…")
@@ -319,6 +325,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     fun useHarness(p: Project, name: String, version: String): Project {
+        requireNoOtherSession(p, "Switching the harness version")
         if (version !in harnessStore.versionsOf(name)) throw MiaException("$name $version is not installed.")
         val np = p.copy(harness = HarnessRef(name, version))
         save(np)

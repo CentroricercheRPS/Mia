@@ -163,7 +163,8 @@ without downloading anything. The Java stack version only picks the default `JAV
 Different projects can run at the same time, each in its own Mia. On the same project, the Mia that started a
 session holds a lock (`~/.mia/projects/<p>/session.lock`, an OS file lock released when that Mia exits, even if
 it crashes) from **Start session** to the end of the review. Meanwhile another Mia can open a **Shell** in the
-running agent (or `mia shell <p>`), but not start a session, open the review, stop, edit or delete the project.
+running agent (or `mia shell <p>`), but not start a session, open the review, stop, edit or delete the project,
+or install, update or switch its harness.
 
 ## Browser
 
