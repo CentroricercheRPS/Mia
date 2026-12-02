@@ -33,8 +33,10 @@ import mia.sync.SyncOut
  * End of session: review of the agent's commits (with editable messages), then of the uncommitted files,
  * then application on the host. Nothing reaches the host without an explicit choice.
  */
-class ReviewScreen(ui: Ui, private val name: String) : Screen(ui) {
+class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner {
     override val title = "Finish session · $name"
+    override val project get() = name
+    private var locked = false
     private lateinit var p: Project
     private lateinit var body: Column
     private lateinit var stepLabel: Label
@@ -44,7 +46,12 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui) {
     private val fileDecisions = HashMap<Pair<String, String>, FileDecision>()
     private var authorMode = SyncOut.AuthorMode.KeepAgent
 
-    override fun build(): Widget = column(spacing = 1, padding = PAD) {
+    override fun build(): Widget {
+        locked = !mia.locks.acquire(name)
+        return if (locked) lockedView(name) else content()
+    }
+
+    private fun content(): Widget = column(spacing = 1, padding = PAD) {
         p = mia.store.load(name)
         header("Finish session: ${p.name}", "Review the agent's commits and files. Only what you approve reaches your folders.")
         stepLabel = label("Reading the agent's changes…", LabelStyle.Accent)
@@ -52,6 +59,7 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     override fun onShow() {
+        if (locked) return
         val log = body.logArea("Progress")
         ui.background({ pr -> mia.prepareSyncOut(p, pr) }, onProgress = { log.appendLine(it) }, onError = { e ->
             stepLabel.text = "Could not read the changes"; stepLabel.variant = LabelStyle.Error

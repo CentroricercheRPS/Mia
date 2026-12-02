@@ -56,6 +56,9 @@ class Ui(val app: App, val mia: Mia) {
         private set
     private val stack = ArrayList<Screen>()
 
+    /** Locks kept while the TUI reopens on a session screen after the harness (the stack is rebuilt then). */
+    var carriedLocks: Set<String> = emptySet()
+
     fun rootWidget(first: Screen): Widget {
         root.add(content)
         status = root.statusBar {
@@ -98,6 +101,10 @@ class Ui(val app: App, val mia: Mia) {
     }
 
     private fun show(s: Screen) {
+        // the project locks follow the stack: released once no session screen of that project is left
+        val owners = stack.filterIsInstance<SessionOwner>().map { it.project }.toSet()
+        carriedLocks = carriedLocks - owners
+        mia.locks.releaseAllExcept(owners + carriedLocks)
         content.clear()
         val w = s.build()
         w.height = Dim.Fill()
@@ -241,3 +248,25 @@ fun Column.header(text: String, sub: String? = null) {
 }
 
 val PAD = Insets(0, 1, 0, 1)
+
+/** A screen that runs a session step on a project: while one is on the stack, this Mia holds the project's lock. */
+interface SessionOwner {
+    val project: String
+}
+
+/** Shown instead of a session screen when another Mia instance holds the project's lock. */
+fun Screen.lockedView(name: String): Widget = dev.billionaire.column(spacing = 1, padding = PAD) {
+    header(
+        "Session in use: $name",
+        "Another Mia instance is running a session on $name (start, harness or review). " +
+            "From here you can open a Shell in the running agent, or come back when that session is finished.",
+    )
+    row { button("&Back", ButtonVariant.Primary) { ui.back() } }
+}
+
+/** Alert when another Mia instance holds the project's lock; true if the action must not go on. */
+fun Screen.blockedByOtherSession(name: String, action: String): Boolean {
+    if (!mia.locks.heldElsewhere(name)) return false
+    ui.alert(action, "Another Mia instance is running a session on $name. $action is not available until it ends; a Shell is.")
+    return true
+}

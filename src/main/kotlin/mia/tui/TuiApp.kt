@@ -14,6 +14,8 @@ object TuiApp {
             val app = App("Mia", Ui.theme(mia.global.theme))
             val ui = Ui(app, mia)
             app.run {
+                // back from the harness: the session goes on in the review, so its lock is not released meanwhile
+                (route as? Route.Review)?.let { ui.carriedLocks = setOf(it.name) }
                 val home = HomeScreen(ui)
                 val root = ui.rootWidget(home)
                 when (val r = route) {

@@ -91,7 +91,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
             button("&Shell") { shell() }
             button("&Verify") { verify() }
             button("Sto&p") { stop() }
-            button("&Edit") { ui.push(WizardScreen(ui, mia.store.load(p.name))) }
+            button("&Edit") { if (!blockedByOtherSession(p.name, "Edit")) ui.push(WizardScreen(ui, mia.store.load(p.name))) }
             button("&Back") { ui.back() }
         }
     }
@@ -226,6 +226,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     private fun stop() {
+        if (blockedByOtherSession(p.name, "Stop")) return
         ui.confirm("Stop", "Stop the containers of ${p.name}? The agent's working copies stay in the volumes.", yes = "Stop") { ok ->
             if (ok) ui.background({ pr -> mia.down(p, pr) }) { refreshState(); ui.message("Containers stopped.") }
         }

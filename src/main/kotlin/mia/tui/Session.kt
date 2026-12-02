@@ -21,14 +21,21 @@ import mia.sync.InConflictChoice
 import mia.sync.PreparedSyncIn
 
 /** Session start: sync in (resolving any conflicts), build, start, verification, then the harness. */
-class SessionScreen(ui: Ui, private val name: String) : Screen(ui) {
+class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner {
     override val title = "Start session · $name"
+    override val project get() = name
     private lateinit var p: Project
     private lateinit var log: TextArea
     private lateinit var stepLabel: Label
     internal lateinit var actions: Column
+    private var locked = false
 
-    override fun build(): Widget = column(spacing = 1, padding = PAD) {
+    override fun build(): Widget {
+        locked = !mia.locks.acquire(name)
+        return if (locked) lockedView(name) else content()
+    }
+
+    private fun content(): Widget = column(spacing = 1, padding = PAD) {
         p = mia.store.load(name)
         header("Start session: ${p.name}", "1. the host folders are copied into the agent volumes  2. containers are built and started  3. the sandbox is verified  4. harness")
         stepLabel = label("Preparing…", LabelStyle.Accent)
@@ -37,6 +44,7 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     override fun onShow() {
+        if (locked) return
         stepLabel.text = "Checking the harness…"
         ui.background({ mia.harnessStatus(p) }, onError = ::failed) { status ->
             when (status) {

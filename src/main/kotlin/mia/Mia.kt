@@ -38,6 +38,7 @@ import java.time.format.DateTimeFormatter
 /** Mia services used by the TUI and the direct commands. No dependency on the terminal. */
 class Mia(val home: MiaHome = MiaHome.default()) {
     val store = ProjectStore(home)
+    val locks = mia.project.ProjectLocks { home.projectDir(it) }
     val harnesses = HarnessRegistry(home)
     val global get() = store.loadGlobal()
     val helper by lazy { SyncHelper(home) }

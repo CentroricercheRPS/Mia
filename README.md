@@ -158,6 +158,13 @@ without downloading anything. The Java stack version only picks the default `JAV
   at the end of the review (or stop the project), and recreated when the image or the configuration changes.
   **Leave running** keeps it. `/tmp` is emptied at every start.
 
+### Several Mia instances
+
+Different projects can run at the same time, each in its own Mia. On the same project, the Mia that started a
+session holds a lock (`~/.mia/projects/<p>/session.lock`, an OS file lock released when that Mia exits, even if
+it crashes) from **Start session** to the end of the review. Meanwhile another Mia can open a **Shell** in the
+running agent (or `mia shell <p>`), but not start a session, open the review, stop, edit or delete the project.
+
 ## Browser
 
 The **browser** stack gives the agent a headless Chromium, installed with Playwright when the image is built
