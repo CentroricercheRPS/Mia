@@ -120,10 +120,10 @@ class AgentFolder(
 
     // ------------------------------------------------------------------ git in the volume (via the helper)
 
-    fun agentGit(vararg args: String, write: Boolean = false, withHost: Boolean = false): ProcResult {
+    fun agentGit(vararg args: String, write: Boolean = false, withHost: Boolean = false, input: ByteArray? = null): ProcResult {
         val mounts = mutableListOf(volumeMount(volume, !write))
         if (withHost) mounts += hostMount(hostDir, true)
-        return helper.run(mounts, listOf("git", "/agent") + args, if (write) Privilege.Write else Privilege.Read)
+        return helper.run(mounts, listOf("git", "/agent") + args, if (write) Privilege.Write else Privilege.Read, input = input)
     }
 
     fun agentHasGit(): Boolean = Docker.volumeExists(volume) && agentGit("rev-parse", "--git-dir").ok

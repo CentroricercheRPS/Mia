@@ -29,6 +29,8 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
     private lateinit var stepLabel: Label
     internal lateinit var actions: Column
     private var locked = false
+    /** Continue the previous conversation: no sync in, the agent finds its repository as it left it. */
+    private var resume = false
 
     override fun build(): Widget {
         locked = !mia.locks.acquire(name)
@@ -63,6 +65,27 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
         ui.choose("Harness for this session", names + SHELL_ONLY, ::label, onCancel = { ui.back() }) { n ->
             p = if (n == SHELL_ONLY) p.copy(harness = null) else mia.rememberHarness(p, n)
             log.appendLine("Harness: ${label(n)}")
+            when {
+                n == SHELL_ONLY -> startShell()
+                mia.canResume(p, n) -> chooseConversation(n)
+                else -> checkHarness()
+            }
+        }
+    }
+
+    /**
+     * The agent's memory and its repository must agree: a new conversation gets the host's current state, the previous
+     * one continues on the repository exactly as the agent left it, with no sync in.
+     */
+    private fun chooseConversation(harness: String) {
+        stepLabel.text = "New conversation, or continue the previous one?"
+        val how = if (mia.harnesses.get(harness).descriptor.resumeArgs.isEmpty()) "; resume it from inside $harness" else ""
+        fun label(r: Boolean) =
+            if (r) "Continue the previous $harness conversation  (no sync: the agent finds its repository as it left it$how)"
+            else "New conversation  (the agent receives the host's current state)"
+        ui.choose("Conversation", listOf(false, true), ::label, onCancel = { ui.back() }) { r ->
+            resume = r
+            log.appendLine(if (r) "Conversation: continue the previous one" else "Conversation: new")
             checkHarness()
         }
     }
@@ -76,10 +99,12 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
                     status.name, status.version,
                     "${status.name} ${status.version} is not in the harness volume (it was removed, or this is another Docker host).",
                 )
-                else -> startSync()
+                else -> proceed()
             }
         }
     }
+
+    private fun proceed() = if (resume) startContinue() else startSync()
 
     /** The harness cannot run: install it now (latest, or the version the project refers to), or go on with a shell. */
     internal fun askInstall(harness: String, version: String?, why: String) {
@@ -91,10 +116,10 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
                 stepLabel.variant = LabelStyle.Accent
                 ui.background({ pr -> mia.installHarness(harness, version, activate = true, progress = pr) }, onProgress = ::progress, onError = ::failed) { v ->
                     log.appendLine("$harness $v installed.")
-                    startSync()
+                    proceed()
                 }
             }
-            button("Start with &shell only") { p = p.copy(harness = null); startSync() }
+            button("Start with &shell only") { p = p.copy(harness = null); resume = false; startShell() }
             button("&Cancel") { ui.back() }
         }
     }
@@ -111,6 +136,55 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
             if (conflicts.isEmpty()) applySync(prepared, emptyMap())
             else showConflicts(prepared, conflicts)
         }
+    }
+
+    /** Continue: no sync in. Says what changed on the host meanwhile, since the agent will not see it. */
+    private fun startContinue() = withoutSync { total ->
+        stepLabel.text = "The host changed $total files since the last sync. Continuing the conversation, the agent does not see them: " +
+            "they reach it with the next new conversation, and files changed on both sides are reviewed at the end of the session."
+        setActions {
+            button("C&ontinue anyway", ButtonVariant.Primary) { launchWithoutSync() }
+            button("Start a &new conversation") { resume = false; startSync() }
+            button("&Cancel") { ui.back() }
+        }
+    }
+
+    /**
+     * Shell only: by default it touches nothing, neither the agent's volumes nor the conversation a later session can
+     * continue. Syncing first is a choice, and it starts a new conversation like any sync in.
+     */
+    private fun startShell() = withoutSync { total ->
+        stepLabel.text = "The host changed $total files since the last sync. The shell opens on the agent's volumes as they are; " +
+            "syncing first brings them in, and the next session starts a new conversation."
+        setActions {
+            button("Open &without syncing", ButtonVariant.Primary) { launchWithoutSync() }
+            button("&Sync first") { startSync() }
+            button("&Cancel") { ui.back() }
+        }
+    }
+
+    /** Counts the host changes since the last sync; with none it starts at once, otherwise [ask] decides. */
+    private fun withoutSync(ask: (total: Int) -> Unit) {
+        setActions { button("&Cancel") { ui.back() } }
+        stepLabel.variant = LabelStyle.Accent
+        stepLabel.text = "Checking what changed on the host since the last sync…"
+        ui.background({ pr -> mia.prepareSyncIn(p, pr) }, onProgress = ::progress, onError = ::failed) { prepared ->
+            fun changed(pr: PreparedSyncIn) = pr.plan.copy.size + pr.plan.delete.size + pr.plan.conflicts.size
+            prepared.forEach { log.appendLine("${it.folder.folder.name}: ${changed(it)} files changed on the host since the last sync") }
+            val total = prepared.sumOf { changed(it) }
+            if (total == 0) return@background launchWithoutSync()
+            stepLabel.variant = LabelStyle.Warning
+            ask(total)
+        }
+    }
+
+    private fun launchWithoutSync() {
+        setActions { button("Please wait…") {} }
+        stepLabel.variant = LabelStyle.Accent
+        ui.background({ pr ->
+            SessionMarker.mark(mia, p)
+            mia.up(p, pr)
+        }, onProgress = ::progress, onError = ::failed) { verify -> showVerify(verify) }
     }
 
     private fun progress(m: String) {
@@ -187,7 +261,7 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
         log.appendLine("")
         log.appendLine("Sandbox check: ${v.ok} OK, ${v.warn} warnings, ${v.fail} failures")
         v.checks.forEach { log.appendLine("  %-6s %s".format(it.level, it.message)) }
-        val cmd = runCatching { mia.harnessCommand(p) }
+        val cmd = runCatching { mia.harnessCommand(p, resume) }
         val hName = p.harness?.name
         if (v.passed) {
             stepLabel.text = "Sandbox ready. " + (if (cmd.isFailure) cmd.exceptionOrNull()!!.message + " This session opens a shell only." else "When you close the harness, Mia opens the review of the changes.")
@@ -198,15 +272,19 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
         }
         setActions {
             if (cmd.isSuccess && hName != null) {
-                button("&Open $hName", ButtonVariant.Primary) { openHarness(v, cmd.getOrThrow()) }
+                button(if (resume) "&Continue in $hName" else "&Open $hName", ButtonVariant.Primary) { openHarness(v, cmd.getOrThrow(), hName) }
             }
             button("&Shell") { openHarness(v, listOf("bash")) }
             button("&Back") { ui.backTo { it is ProjectScreen } }
         }
     }
 
-    private fun openHarness(v: Mia.VerifyResult, command: List<String>) {
-        val go = { ui.quit(Exit.Interactive(p, command, Route.Review(p.name))) }
+    /** [harness] is set when the harness opens, not the shell: its conversation is the one a later session can continue. */
+    private fun openHarness(v: Mia.VerifyResult, command: List<String>, harness: String? = null) {
+        val go = {
+            harness?.let { mia.rememberConversation(p, it) }
+            ui.quit(Exit.Interactive(p, command, Route.Review(p.name)))
+        }
         if (v.passed) go()
         else ui.confirm("Check failed", "The sandbox check reported failures. Open the agent anyway?", yes = "Open anyway") { if (it) go() }
     }

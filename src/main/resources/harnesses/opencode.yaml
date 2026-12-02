@@ -12,6 +12,7 @@ env:
   OPENCODE_DISABLE_AUTOUPDATE: "1"
 requires: [node]
 verify: opencode --version
+resumeArgs: [--continue]
 notes: >-
   opencode talks to the provider you configure: add your provider's domain to the allowlist
   if it is not among the defaults. No enforced policy is available: the container's isolation is what counts.

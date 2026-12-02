@@ -171,6 +171,8 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     fun applySyncIn(p: Project, prepared: List<PreparedSyncIn>, choices: Map<String, Map<String, InConflictChoice>>, progress: Progress): List<SyncIn.Result> {
         val sync = SyncIn(paths(p))
+        // the agent's repository changes: the previous conversation no longer matches it
+        forgetConversation(p)
         return prepared.map { sync.apply(it, choices[it.folder.folder.name].orEmpty(), progress) }.also {
             log(p, "sync in: " + it.joinToString { r -> "${r.copied} copied, ${r.deleted} deleted, ${r.pending} pending" })
         }
@@ -217,12 +219,42 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         return if (v in harnessStore.versionsOf(h.name)) HarnessStatus.Ready(h.name, v) else HarnessStatus.Missing(h.name, v)
     }
 
-    fun harnessCommand(p: Project): List<String> {
+    /** The harness command; [resume] continues the last conversation in the working folder. */
+    fun harnessCommand(p: Project, resume: Boolean = false): List<String> {
         val h = generator.resolveHarness(p).harness ?: return listOf("bash")
         if (h.version == null) throw MiaException("Harness ${h.name} is not installed: install it from Harnesses on the home screen.")
         val d = harnesses.get(h.name).descriptor
         if (!d.interactive) throw MiaException("${d.title} has no terminal interface: open the shell and run ${d.command} there (see the harness notes).")
-        return listOf(d.command) + d.args
+        return listOf(d.command) + d.args + (if (resume) d.resumeArgs else emptyList())
+    }
+
+    // ------------------------------------------------------------------ conversation
+
+    /*
+     * The agent's memory (the harness conversation) and its repository must agree. A conversation can be continued
+     * only if nothing was synced into the agent since it started: the file records the harness of the last
+     * conversation opened, and every sync in forgets it.
+     */
+    private fun conversationFile(p: Project) = File(paths(p).state, "conversation.txt")
+
+    /** Harness whose conversation the agent's repository still matches, or null. */
+    fun lastConversation(p: Project): String? =
+        runCatching { conversationFile(p).readText().trim() }.getOrNull()?.ifEmpty { null }
+
+    fun rememberConversation(p: Project, harness: String) {
+        conversationFile(p).apply { parentFile.mkdirs() }.writeText(harness + "\n")
+    }
+
+    fun forgetConversation(p: Project) { conversationFile(p).delete() }
+
+    /**
+     * Whether a session with [harness] can continue the previous conversation: same harness and the agent's volumes
+     * still there. A harness without [mia.harness.HarnessDescriptor.resumeArgs] opens as usual on the unchanged
+     * repository, and the conversation is resumed from inside it.
+     */
+    fun canResume(p: Project, harness: String, volumeExists: (String) -> Boolean = Docker::volumeExists): Boolean {
+        if (lastConversation(p) != harness) return false
+        return p.folders.isNotEmpty() && p.folders.all { volumeExists(Volumes.folder(p.name, it.name)) }
     }
 
     /** Hands the terminal over to the harness (or bash). Call it with the TUI closed. */

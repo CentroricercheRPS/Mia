@@ -87,7 +87,7 @@ class SyncIn(private val paths: ProjectPaths) {
             return notes
         }
         progress.step("${f.folder.name}: updating branches from the host")
-        val r = f.agentGit("fetch", "--no-tags", "--force", "--prune", "/host", "+refs/heads/*:refs/remotes/mia-host/*", write = true, withHost = true)
+        val r = f.agentGit("fetch", "--no-tags", "--no-write-fetch-head", "--force", "--prune", "/host", "+refs/heads/*:refs/remotes/mia-host/*", write = true, withHost = true)
         if (!r.ok) throw MiaException("Updating the branches in the agent failed: ${r.err.trim().take(800)}")
         val hostRefs = f.agentRefs("refs/remotes/mia-host/")
         val agentRefs = f.agentRefs("refs/heads/")
@@ -112,10 +112,28 @@ class SyncIn(private val paths: ProjectPaths) {
             notes += "${f.folder.name}: the agent stays on '$agentHead' (pending work), the host is on '$hostHead'"
         }
         if (headMoved) f.agentGit("reset", "-q", write = true)
+        removeTraces(f)
         f.chownGit()
         plan.diverged.forEach { notes += "${f.folder.name}: branch '$it' changed both on the host and in the agent: the agent's commits will be reviewed at the end of the session" }
         GitBaseIO.save(gitBaseFile, GitBase(plan.newBase))
         return notes
+    }
+
+    /**
+     * A sync in starts a new conversation: the agent should see the host's history as its own, with no trace of
+     * the commits Mia rewrote while bringing them back (reflog, unreachable objects) nor of the import itself.
+     * Branches, and the stash, are kept: work still pending stays reachable.
+     */
+    private fun removeTraces(f: AgentFolder) {
+        val imported = f.agentRefs("refs/remotes/mia-host/").keys
+        if (imported.isNotEmpty()) {
+            val stdin = imported.joinToString("") { "delete refs/remotes/mia-host/$it\n" } + "delete ORIG_HEAD\n"
+            f.agentGit("update-ref", "--stdin", write = true, input = stdin.toByteArray(Charsets.UTF_8))
+        }
+        // the stash keeps its entries in its reflog: expiring it would drop them
+        val refs = f.agentGit("for-each-ref", "--format=%(refname)").out.lines().filter { it.isNotBlank() && it != "refs/stash" }
+        f.agentGit("reflog", "expire", "--expire=now", "--expire-unreachable=now", "HEAD", *refs.toTypedArray(), write = true)
+        f.agentGit("gc", "--quiet", "--prune=now", write = true)
     }
 }
 

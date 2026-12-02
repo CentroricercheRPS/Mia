@@ -72,6 +72,12 @@ data class HarnessDescriptor(
     val verify: String? = null,
     /** Default arguments for the interactive start. */
     val args: List<String> = emptyList(),
+    /**
+     * Arguments added to [args] to resume the last conversation in the working folder (e.g. --continue). Set them only
+     * when that conversation is the project's own: kept in [sessions], or in the working folder itself. Without them,
+     * Continue still skips the sync and opens the harness as usual: the conversation is resumed from inside it.
+     */
+    val resumeArgs: List<String> = emptyList(),
     /** Notes shown in the TUI (e.g. limits of that harness's policies). */
     val notes: String? = null,
 ) {

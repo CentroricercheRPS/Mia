@@ -15,6 +15,7 @@ policy:
     template: codex-managed_config.toml.mustache
 requires: [node]
 verify: codex --version
+resumeArgs: [resume, --last]
 notes: >-
   The Codex policy file is a starting point: check which keys the installed version supports.
   Real isolation comes from the container (network, user, privileges), not from the harness configuration.

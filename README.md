@@ -66,8 +66,10 @@ Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sour
    container that can reach only the installation domains. Versions are global: each harness has one active
    version, used by every project from its next session (Update, Use and Rollback change it for all of them).
 3. **Start session.** You pick the harness for this session (the last one used comes first, or a shell only); it can
-   differ from session to session, the work in the volumes does not depend on it. Mia syncs to the agent (with any
-   conflicts for you to resolve), then builds, starts and verifies the sandbox. Finally it opens the harness in the
+   differ from session to session, the work in the volumes does not depend on it. With the same harness as the last
+   session you also choose **New conversation** or **Continue** (see below). For a new conversation Mia syncs to the
+   agent (with any conflicts for you to resolve); Continue and a shell only skip the sync. Then it builds, starts and
+   verifies the sandbox. Finally it opens the harness in the
    terminal.
 4. When you exit the harness, Mia reopens the **review**:
    - **commits**: accept, with an editable message, or reject or defer. As the author you can keep the agent or use
@@ -92,6 +94,26 @@ Direct commands: `mia start <p>`, `mia finish <p>`, `mia shell <p>`, `mia status
   applied with `cherry-pick` by the host's git. A non-active branch is updated in a temporary worktree, without
   touching your working copy. If you have staged changes, Mia stops.
 - Whatever you defer stays pending in the agent and shows up again at the next finish.
+
+### New conversation or continue
+
+The agent's memory (the harness conversation) and its repository must agree, so the two never mix:
+
+- **New conversation** (always after a change of harness): the sync above runs, and the
+  agent's repository is cleaned of what would contradict the host's history: Mia's imported refs, the reflog and
+  the commits no longer reachable (those rewritten when brought back to the host, with your message and authorship).
+  Branches with pending work and the stash are kept.
+- **Continue** (offered when the harness is the one of the last session and nothing was synced into the agent
+  since): no sync at all, the agent finds its repository exactly as it left it and the harness resumes its last
+  conversation (`resumeArgs` in the descriptor: `--continue` for Claude Code and opencode, `resume --last` for Codex,
+  `--restore-chat-history` for Aider; a harness without them opens as usual, and you resume the conversation from
+  inside it). Mia first tells you how many files changed on the
+  host since the last sync: the agent does not see them, they reach it with the next new conversation, and files
+  changed on both sides are reviewed at the end as usual. Commits you rejected are still in the agent's history:
+  new commits built on them will not apply at the review.
+- **Shell only** touches nothing by default: no sync, and the conversation a later session can continue stays as it
+  is. If the host changed, Mia tells you how many files and offers **Sync first**, which counts as a sync in: the next
+  session starts a new conversation.
 
 ## Security: what is fixed
 
@@ -219,6 +241,7 @@ installDomains: [example.com]
 runtimeDomains: [api.example.com]
 stateDir: /home/mia/.my-agent
 sessions: [sessions/, history.jsonl]   # per-project data inside stateDir ("/" = directory)
+resumeArgs: [--continue]              # resumes the last conversation (only if it is per project)
 ```
 
 ## What Mia does NOT cover

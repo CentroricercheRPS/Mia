@@ -13,6 +13,7 @@ env:
   AIDER_GITIGNORE: "false"
 requires: [python]
 verify: aider --version
+resumeArgs: [--restore-chat-history]
 notes: >-
   Aider uses the provider API key you set in the session environment. No enforced policy is
   available: the container's isolation is what counts.
