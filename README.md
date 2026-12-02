@@ -155,7 +155,7 @@ without downloading anything. The Java stack version only picks the default `JAV
 
 - **Kept** (volumes): the imported folders with every change, commit and branch of the agent, even when you leave
   the review without applying anything; the stack caches (Maven, Gradle with its wrappers and JDKs, npm, pip, uv,
-  Go, NuGet); the harness login and sessions.
+  Go, NuGet); the harness login (shared) and the project's conversations.
 - **Lost when the container is removed or recreated**: whatever the agent installed elsewhere (`~/.local`,
   `~/.cargo`, edits to `~/.bashrc`, tools downloaded by hand). The container is removed when you answer **Stop**
   at the end of the review (or stop the project), and recreated when the image or the configuration changes.
@@ -190,6 +190,17 @@ version of each harness is in `~/.mia/config.yaml` (`harnessVersions`); project 
 pinned a version are moved there on first run (the most recently saved project wins). Switching harness recreates
 the container at the next start, with the network domains, policy and state volume of the new one.
 
+The harness state volume (`mia-hstate-<harness>`, mounted on `stateDir`) holds the login and is shared by every
+project. Conversations are not: each path listed in the descriptor's `sessions` (for Claude Code `projects/`,
+`history.jsonl` and the other per-session folders) is a link into the project's own volume `mia-<p>-sessions`, so an
+agent cannot read the conversations of another project, which contain its code. Mia checks the links at every
+start. Whatever it finds in their place (conversations of earlier Mia versions, shared by every project, or a link
+the harness replaced) goes to `.mia-archive/<time>/` in the state volume, owned by root with mode 700: the agent
+cannot read it. To look at it or delete it:
+`docker run --rm -v mia-hstate-claude-code:/s alpine ls -R /s/.mia-archive` (or `rm -rf /s/.mia-archive`).
+Harnesses with no `sessions` in their descriptor (their layout is not known yet) keep everything in the shared volume;
+Aider keeps its history in the working folder, which belongs to the project anyway.
+
 Installing does not involve any project: the installer runs from `~/.mia/installer`, with its own network and a proxy
 limited to the installation domains. **Harnesses → Mirror** sets the company npm/PyPI registry used for installs
 (`harnessMirror` in `config.yaml`; on the first run it is taken from the most recent project that had a mirror).
@@ -207,6 +218,7 @@ bin: [my-agent]
 installDomains: [example.com]
 runtimeDomains: [api.example.com]
 stateDir: /home/mia/.my-agent
+sessions: [sessions/, history.jsonl]   # per-project data inside stateDir ("/" = directory)
 ```
 
 ## What Mia does NOT cover
@@ -234,13 +246,15 @@ stateDir: /home/mia/.my-agent
 | Dependency caches | volumes `mia-cache-<x>` (`mia-cache-u<uid>-<x>` for a non-default UID) | shared |
 | Harnesses | volume `mia-harness` | shared |
 | Harness login and state | volumes `mia-hstate-<harness>` | shared |
+| Harness conversations | volume `mia-<p>-sessions` | project |
 | Agent image | `mia-agent:<hash>`: one for all, plus variants for non-default versions or UID | shared |
 | Proxy and sync helper images | `mia-proxy:<hash>`, `mia-sync:<hash>` | shared; built only when the tag is missing, old tags removed |
 | Configuration and state | `~/.mia` (or `MIA_HOME`) | all |
 | Agent branches | `refs/remotes/agent/*` in the imported host repositories | project |
 
 **Delete** in the TUI stops the project and removes its configuration and /tmp volumes, and optionally its working
-copies and proxy log. Agent images no project uses any more are removed automatically; shared volumes are kept.
+copies, conversations and proxy log. Agent images no project uses any more are removed automatically; shared
+volumes are kept.
 
 To clear the shared caches: `docker volume ls -q | grep '^mia-cache-' | xargs -r docker volume rm`.
 To remove everything (after bringing back any pending work), stop every project, then remove the `mia-` volumes,

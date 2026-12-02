@@ -7,6 +7,7 @@ bin: [opencode]
 installDomains: [registry.npmjs.org]
 runtimeDomains: [.anthropic.com, api.openai.com, models.dev, opencode.ai]
 stateDir: /home/mia/.local/share/opencode
+sessions: [storage/, snapshot/, log/]
 env:
   OPENCODE_DISABLE_AUTOUPDATE: "1"
 requires: [node]

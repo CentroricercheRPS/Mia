@@ -8,6 +8,7 @@ installDomains: [registry.npmjs.org]
 # Qwen OAuth (chat/portal) and the DashScope API (China and international endpoints)
 runtimeDomains: [.qwen.ai, dashscope.aliyuncs.com, dashscope-intl.aliyuncs.com]
 stateDir: /home/mia/.qwen
+sessions: [tmp/, history/]
 env:
   QWEN_HOME: /home/mia/.qwen
   QWEN_USAGE_STATISTICS_ENABLED: "false"

@@ -314,6 +314,11 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
             vol["hstate"] = Volumes.harnessState(h.name) to true
             agentMounts += "hstate:${h.stateDir}"
         }
+        // conversations of this project: the links in the shared state point into this volume
+        if (h?.stateDir != null && h.sessions.isNotEmpty()) {
+            vol["sessions"] = Volumes.sessions(p.name) to true
+            agentMounts += "sessions:$SESSIONS_DIR"
+        }
         vol["proxylog"] = Volumes.proxyLog(p.name) to false
 
         val y = StringBuilder()
@@ -468,6 +473,9 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         const val CONF_DIR = "/etc/mia/conf"
         const val VERIFY_SCRIPT = "/usr/local/lib/mia/verify-sandbox.sh"
 
+        /** Where the project's conversation volume is mounted; the links in the shared harness state point here. */
+        const val SESSIONS_DIR = "/home/mia/.mia-sessions"
+
         /** Ubuntu packages always in the agent image. */
         val BASE_PACKAGES = listOf(
             // shell and system
@@ -550,4 +558,7 @@ object Volumes {
     fun folder(project: String, folder: String) = "mia-$project-f-$folder"
     fun proxyLog(project: String) = "mia-$project-proxylog"
     fun harnessState(harness: String) = "mia-hstate-$harness"
+
+    /** Conversations of every harness used by the project (reached through links in the shared state). */
+    fun sessions(project: String) = "mia-$project-sessions"
 }

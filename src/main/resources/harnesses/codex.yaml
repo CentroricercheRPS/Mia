@@ -7,6 +7,7 @@ bin: [codex]
 installDomains: [registry.npmjs.org]
 runtimeDomains: [api.openai.com, auth.openai.com, .chatgpt.com]
 stateDir: /home/mia/.codex
+sessions: [sessions/, archived_sessions/, log/, history.jsonl]
 env:
   CODEX_HOME: /home/mia/.codex
 policy:

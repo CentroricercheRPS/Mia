@@ -56,6 +56,12 @@ data class HarnessDescriptor(
     val runtimeDomains: List<String> = emptyList(),
     /** State directory (login, sessions): becomes the volume mia-hstate-<name>. */
     val stateDir: String? = null,
+    /**
+     * Conversations and other per-project data inside [stateDir] (relative paths; a trailing "/" marks a directory).
+     * Each becomes a link into the project's volume mia-<p>-sessions, so projects do not see each other's
+     * conversations while the login stays shared.
+     */
+    val sessions: List<String> = emptyList(),
     val env: Map<String, String> = emptyMap(),
     val policy: List<PolicyFile> = emptyList(),
     /** Runtimes required in the image: "node", or with a minimum major version, "node>=24". */
@@ -127,6 +133,11 @@ class HarnessRegistry(private val home: MiaHome) {
         fun validate(d: HarnessDescriptor, origin: String) {
             Names.require(d.name, "Harness name ($origin)")
             if (d.bin.isEmpty()) throw MiaException("$origin: 'bin' is empty.")
+            if (d.sessions.isNotEmpty() && d.stateDir == null) throw MiaException("$origin: 'sessions' needs a 'stateDir'.")
+            d.sessions.forEach { s ->
+                val ok = Regex("""^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$""").matches(s) && s.split('/').none { it == ".." || it == "." }
+                if (!ok) throw MiaException("$origin: invalid sessions path '$s' (relative to stateDir, no . or ..).")
+            }
             d.bin.forEach { if (!Regex("^[A-Za-z0-9._-]+$").matches(it)) throw MiaException("$origin: invalid executable name '$it'.") }
             when (d.install.method) {
                 InstallMethod.Npm, InstallMethod.Pip ->

@@ -93,6 +93,59 @@ case "$cmd" in
     chmod 755 "$dst"
     ;;
 
+  # link-sessions STATE SESSIONS HARNESS UID GID ROOT: paths relative to the harness state on stdin (NUL; a trailing
+  # "/" marks a directory). Each path in the shared STATE becomes a link to ROOT/HARNESS/path, where the agent mounts
+  # the project's SESSIONS volume. Anything else already there (conversations from before, or a link the harness
+  # replaced) goes to STATE/.mia-archive/<time>/, root-only: the agent cannot read it. Prints "archived <path>".
+  link-sessions)
+    state="$1"; sess="$2"; h="$3"; uid="$4"; gid="$5"; root="$6"
+    case "$h" in */*|*..*|"") echo "invalid harness: $h" >&2; exit 2;; esac
+    chown "$uid:$gid" "$sess"; chmod 700 "$sess"
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    # Both volumes are writable by the agent: no symbolic link in them is ever followed (a planted link would
+    # make this root process chown or write elsewhere, e.g. into the archive).
+    # mkdir -p under BASE without following links; directories it creates belong to the agent user
+    mkown() {
+      local base="$1" rel="$2" d=""
+      local IFS=/
+      for part in $rel; do
+        d="${d:+$d/}$part"
+        [ -L "$base/$d" ] && rm -f -- "$base/$d"
+        if [ ! -d "$base/$d" ]; then rm -f -- "$base/$d"; mkdir -- "$base/$d"; chown -h "$uid:$gid" "$base/$d"; fi
+      done
+    }
+    # the archive is trusted only if root created it (root-owned, mode 700); anything else is set aside
+    archive() {
+      local a="$state/.mia-archive"
+      if [ -L "$a" ] || { [ -e "$a" ] && [ "$(stat -c %u:%a -- "$a")" != "0:700" ]; }; then mv -- "$a" "$a.untrusted-$stamp-$RANDOM"; fi
+      [ -d "$a" ] || { mkdir -- "$a"; chown -h 0:0 "$a"; chmod 700 "$a"; }
+      echo "$a"
+    }
+    mkown "$sess" "$h"
+    while IFS= read -r -d '' rel; do
+      case "$rel" in /*|*..*|"") echo "path rejected: $rel" >&2; continue;; esac
+      p="${rel%/}"; parent=$(dirname -- "$p")
+      [ "$parent" = "." ] || mkown "$sess/$h" "$parent"
+      if [ "$rel" != "$p" ]; then mkown "$sess/$h" "$p"
+      else
+        t="$sess/$h/$p"
+        { [ -L "$t" ] || { [ -e "$t" ] && [ ! -f "$t" ]; }; } && rm -rf -- "$t"
+        if [ ! -e "$t" ]; then : > "$t"; chown -h "$uid:$gid" "$t"; chmod 600 "$t"; fi
+      fi
+      want="$root/$h/$p"; link="$state/$p"
+      if [ -L "$link" ] && [ "$(readlink -- "$link")" = "$want" ]; then continue; fi
+      if [ -e "$link" ] || [ -L "$link" ]; then
+        arch=$(archive)
+        mkdir -p -- "$arch/$stamp/$parent"
+        mv -- "$link" "$arch/$stamp/$p"
+        echo "archived $p"
+      fi
+      [ "$parent" = "." ] || mkown "$state" "$parent"
+      ln -s -- "$want" "$link"
+      chown -h "$uid:$gid" "$link"
+    done
+    ;;
+
   # clear-tmp DIR: empties the agent's /tmp volume and restores the usual /tmp permissions
   clear-tmp)
     find "$1" -mindepth 1 -delete

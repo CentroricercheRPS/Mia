@@ -7,6 +7,7 @@ bin: [claude]
 installDomains: [registry.npmjs.org]
 runtimeDomains: [.anthropic.com, .claude.ai, .claude.com]
 stateDir: /home/mia/.claude
+sessions: [projects/, todos/, shell-snapshots/, file-history/, session-env/, plans/, debug/, history.jsonl]
 env:
   CLAUDE_CONFIG_DIR: /home/mia/.claude
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"

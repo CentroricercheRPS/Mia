@@ -53,7 +53,7 @@ class HomeScreen(ui: Ui) : Screen(ui) {
         if (blockedByOtherSession(p.name, "Delete")) return
         ui.confirm("Delete project", "Delete project ${p.name}? Its containers are stopped. Your folders on the host are not touched.", yes = "Delete") { ok ->
             if (!ok) return@confirm
-            ui.confirm("Agent volumes", "Also delete the volumes holding the agent's working copies? Changes not yet brought back will be lost. The caches shared with other projects are kept.", yes = "Delete volumes", no = "Keep") { vol ->
+            ui.confirm("Agent volumes", "Also delete the volumes holding the agent's working copies and its conversations? Changes not yet brought back will be lost. The caches shared with other projects are kept.", yes = "Delete volumes", no = "Keep") { vol ->
                 ui.background({ mia.deleteProject(p, vol) }) {
                     ui.message("Project ${p.name} deleted.")
                     list.items = mia.store.list()

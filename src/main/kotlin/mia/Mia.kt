@@ -10,6 +10,7 @@ import mia.docker.SyncHelper
 import mia.gen.Generator
 import mia.gen.Volumes
 import mia.harness.Domains
+import mia.harness.HarnessDescriptor
 import mia.harness.HarnessRegistry
 import mia.harness.HarnessStore
 import mia.harness.Installer
@@ -81,6 +82,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         if (removeVolumes) {
             p.folders.forEach { Docker.removeVolume(Volumes.folder(p.name, it.name)) }
             Docker.removeVolume(Volumes.proxyLog(p.name))
+            Docker.removeVolume(Volumes.sessions(p.name))
             // per-project caches of earlier Mia versions; the shared mia-cache-* volumes stay
             generator.effectiveStacks(p).flatMap { it.first.caches.keys }.forEach { Docker.removeVolume(Volumes.legacyCache(p.name, it)) }
         }
@@ -105,6 +107,30 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         val images = mapOf("agent" to generator.agentImage(p), "proxy" to Generator.PROXY_IMAGE)
         val code = compose.buildMissing(images) { progress.step(it) }
         if (code != 0) throw MiaException("Image build failed (exit code $code). Check the output.")
+    }
+
+    /**
+     * The login stays in the shared state volume of the harness, but its conversations live in the project's own
+     * volume: the helper turns each [HarnessDescriptor.sessions] path into a link to it, archiving (root-only) what
+     * was shared before.
+     */
+    private fun linkSessions(p: Project, h: HarnessDescriptor, progress: Progress) {
+        if (h.stateDir == null || h.sessions.isEmpty()) return
+        val vol = Volumes.sessions(p.name)
+        Docker.createVolume(vol, mapOf("mia.project" to p.name))
+        val r = SyncHelper.requireOk(
+            helper.run(
+                listOf(SyncHelper.Mount(Volumes.harnessState(h.name), "/state", false), SyncHelper.Mount(vol, "/sessions", false)),
+                listOf("link-sessions", "/state", "/sessions", h.name, p.agentUid.toString(), p.agentGid.toString(), Generator.SESSIONS_DIR),
+                SyncHelper.Privilege.Write,
+                input = SyncHelper.nulList(h.sessions),
+            ),
+            "Separating the conversations of ${h.name}",
+        )
+        val archived = r.out.lines().filter { it.startsWith("archived ") }.map { it.removePrefix("archived ") }
+        if (archived.isNotEmpty()) {
+            progress.step("${h.name}: conversations shared with other projects (${archived.joinToString()}) moved to a root-only archive the agent cannot read")
+        }
     }
 
     /** Creates (or empties) the agent's /tmp volume: scratch space starts clean at every session. */
@@ -155,7 +181,9 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         regen(p)
         harnessStore.ensure()
         p.harness?.let { h ->
-            harnesses.get(h.name).descriptor.stateDir?.let { Docker.createVolume(Volumes.harnessState(h.name), mapOf("mia.harness" to h.name)) }
+            val d = harnesses.get(h.name).descriptor
+            d.stateDir?.let { Docker.createVolume(Volumes.harnessState(h.name), mapOf("mia.harness" to h.name)) }
+            linkSessions(p, d, progress)
         }
         p.folders.forEach { Docker.createVolume(Volumes.folder(p.name, it.name), mapOf("mia.project" to p.name)) }
         generator.cacheVolumeNames(p).forEach { Docker.createVolume(it, mapOf("mia.kind" to "cache")) }

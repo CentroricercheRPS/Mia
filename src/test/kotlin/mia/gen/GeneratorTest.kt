@@ -355,6 +355,36 @@ class GeneratorTest {
     }
 
     @Test
+    fun `conversations live in the project's volume, the login in the shared state`() {
+        val c = yaml(gen.generate(project()).files["compose.yaml"]!!)
+        val mounts = c.map("services").map("agent").get<YamlNode>("volumes")!!.strings()
+        assertTrue("hstate:/home/mia/.claude" in mounts)
+        assertTrue("sessions:${Generator.SESSIONS_DIR}" in mounts)
+        val vols = c.map("volumes")
+        assertEquals("mia-hstate-claude-code", vols.map("hstate").get<YamlScalar>("name")!!.content)
+        assertEquals("mia-demo-sessions", vols.map("sessions").get<YamlScalar>("name")!!.content)
+        assertEquals("true", vols.map("sessions").get<YamlScalar>("external")!!.content)
+        assertTrue("projects/" in registry.get("claude-code").descriptor.sessions)
+
+        // a harness that keeps its conversations elsewhere (aider: in the working folder) gets no sessions volume
+        val aider = yaml(gen.generate(project().copy(harness = HarnessRef("aider"))).files["compose.yaml"]!!)
+        assertTrue(aider.map("services").map("agent").get<YamlNode>("volumes")!!.strings().none { it.startsWith("sessions:") })
+        // shell only: neither state nor conversations
+        val none = yaml(gen.generate(project().copy(harness = null)).files["compose.yaml"]!!)
+        assertTrue(none.map("services").map("agent").get<YamlNode>("volumes")!!.strings().none { it.startsWith("sessions:") || it.startsWith("hstate:") })
+    }
+
+    @Test
+    fun `sessions paths stay inside the harness state`() {
+        val base = "name: x\ninstall: { method: npm, package: x }\nbin: [x]\nstateDir: /home/mia/.x\n"
+        assertEquals(listOf("sessions/", "history.jsonl", "a/b/"), HarnessRegistry.parse(base + "sessions: [sessions/, history.jsonl, a/b/]\n", "test").sessions)
+        for (bad in listOf("../x", "/abs", "a/../b", "./a", "a//b", "a b")) {
+            assertFailsWith<Exception>(bad) { HarnessRegistry.parse(base + "sessions: [\"$bad\"]\n", "test") }
+        }
+        assertFailsWith<Exception> { HarnessRegistry.parse("name: x\ninstall: { method: npm, package: x }\nbin: [x]\nsessions: [s/]\n", "test") }
+    }
+
+    @Test
     fun `binary descriptor without checksum is rejected`() {
         assertFailsWith<Exception> {
             HarnessRegistry.parse("name: x\ninstall: { method: binary, url: \"https://x.it/{version}\" }\nbin: [x]\n", "test")

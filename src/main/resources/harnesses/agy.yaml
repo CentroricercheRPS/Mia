@@ -20,6 +20,7 @@ installDomains: [antigravity-cli-auto-updater-974169037036.us-central1.run.app, 
 # Google sign-in and the Gemini backends
 runtimeDomains: [accounts.google.com, oauth2.googleapis.com, cloudcode-pa.googleapis.com, generativelanguage.googleapis.com]
 stateDir: /home/mia/.gemini
+sessions: [tmp/, history/]
 verify: agy --version
 notes: >-
   Google's terminal agent (successor of Gemini CLI). Sign in by opening the printed URL in the host's browser
