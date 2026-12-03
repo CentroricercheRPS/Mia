@@ -105,7 +105,7 @@ The agent's memory (the harness conversation) and its repository must agree, so 
   Branches with pending work and the stash are kept.
 - **Continue** (offered when the harness is the one of the last session and nothing was synced into the agent
   since): no sync at all, the agent finds its repository exactly as it left it and the harness resumes its last
-  conversation (`resumeArgs` in the descriptor: `--continue` for Claude Code and opencode, `resume --last` for Codex,
+  conversation (`resumeArgs` in the descriptor: `--continue` for Claude Code, `resume --last` for Codex,
   `--restore-chat-history` for Aider; a harness without them opens as usual, and you resume the conversation from
   inside it). Mia first tells you how many files changed on the
   host since the last sync: the agent does not see them, they reach it with the next new conversation, and files
