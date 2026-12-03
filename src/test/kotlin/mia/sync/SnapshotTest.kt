@@ -45,3 +45,13 @@ class SnapshotTest {
         assertTrue(review().heldElsewhere("p"), "a third Mia cannot review at the same time")
     }
 }
+
+class WrapTextTest {
+    @Test
+    fun `long warnings are broken at spaces with indented continuation lines`() {
+        val lines = mia.tui.wrapText("Your uncommitted changes to a.txt, b.txt clash with the agent's commits", 30)
+        assertTrue(lines.all { it.length <= 30 }, lines.toString())
+        assertTrue(lines.drop(1).all { it.startsWith("  ") })
+        assertEquals("Your uncommitted changes to a.txt, b.txt clash with the agent's commits", lines.joinToString(" ") { it.trim() })
+    }
+}

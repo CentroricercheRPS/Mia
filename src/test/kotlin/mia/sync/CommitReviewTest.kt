@@ -197,6 +197,26 @@ class CommitReviewTest {
     }
 
     @Test
+    fun `an earlier version brought by a review and not edited since gives way to the agent's commit`() {
+        // an earlier review applied the agent's uncommitted "agent v1"; the agent then rewrote the line and committed
+        val (s, c) = readmeCommit("one\n", "agent v2\n")
+        val readme = File(s.host, "README.md").apply { writeText("agent v1\n") }
+        val outcomes = LinkedHashMap<String, CommitOutcome>()
+        val errors = ArrayList<String>()
+        val notes = ArrayList<String>()
+        syncOut().applyBranch(
+            s.hg, "main", listOf(c), mapOf(c.info.sha to CommitDecision.Accept(c.info.message)), SyncOut.AuthorMode.KeepAgent, "x <x@y>",
+            outcomes, errors, base = mapOf("README.md" to hashOf(readme)!!), notes = notes,
+        )
+        assertEquals(CommitOutcome.Applied, outcomes[c.info.sha])
+        assertTrue(errors.isEmpty(), errors.toString())
+        assertTrue(notes.single().contains("README.md"), notes.toString())
+        assertEquals("agent v2\n", readme.readText())
+        assertEquals("", git(s.host, "status", "--porcelain"))
+        assertEquals("", git(s.host, "stash", "list"), "nothing of the user's to keep")
+    }
+
+    @Test
     fun `refuses when there are staged changes`() {
         val s = setup()
         File(s.host, "README.md").writeText("user change\n")

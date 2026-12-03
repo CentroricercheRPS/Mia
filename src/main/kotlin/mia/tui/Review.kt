@@ -340,7 +340,8 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
             log.appendLine("Commits applied: $applied" + (if (present > 0) ", already present: $present" else "") + (if (failed > 0) ", NOT applied: $failed (still pending)" else ""))
             log.appendLine("Files applied: ${results.sumOf { it.filesApplied }}, discarded: ${results.sumOf { it.filesRejected }}, deferred: ${results.sumOf { it.filesDeferred }}")
             results.flatMap { it.keptBoth }.forEach { log.appendLine("Saved as a copy: $it") }
-            results.flatMap { it.commitErrors }.forEach { log.appendLine("WARNING: $it") }
+            results.flatMap { it.commitNotes }.forEach { log.appendWrapped("Note: $it") }
+            results.flatMap { it.commitErrors }.forEach { log.appendWrapped("WARNING: $it") }
             stepLabel.text = if (failed > 0) "Done, with commits not applied: review them at the next review" else "Done. Review and commit the changes in your repository."
             stepLabel.variant = if (failed > 0) LabelStyle.Warning else LabelStyle.Success
             body.row(spacing = 2) { button("&Done", ButtonVariant.Primary) { finish() } }

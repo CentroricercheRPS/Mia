@@ -229,6 +229,7 @@ class SyncOut(private val paths: ProjectPaths) {
         val filesRejected: Int,
         val filesDeferred: Int,
         val keptBoth: List<String>,
+        val commitNotes: List<String> = emptyList(),
     )
 
     enum class AuthorMode { KeepAgent, MeWithCoAuthor }
@@ -243,6 +244,7 @@ class SyncOut(private val paths: ProjectPaths) {
         val f = p.folder
         val outcomes = LinkedHashMap<String, CommitOutcome>()
         val errors = ArrayList<String>()
+        val notes = ArrayList<String>()
         val deferredPaths = HashSet<String>()
         val hg = HostGit(f.hostDir)
 
@@ -251,7 +253,7 @@ class SyncOut(private val paths: ProjectPaths) {
             val byBranch = p.commits.groupBy { it.branch }
             for ((branch, items) in byBranch) {
                 progress.step("${f.folder.name}: applying commits on '$branch'")
-                applyBranch(hg, branch, items, commitDecisions, authorMode, f.project.gitAuthorName + " <" + f.project.gitAuthorEmail + ">", outcomes, errors)
+                applyBranch(hg, branch, items, commitDecisions, authorMode, f.project.gitAuthorName + " <" + f.project.gitAuthorEmail + ">", outcomes, errors, p.base, notes)
             }
         }
         // skipped merges and undecided commits
@@ -304,7 +306,7 @@ class SyncOut(private val paths: ProjectPaths) {
 
         // --- 3. base
         ManifestIO.save(paths.manifest(f.folder.name), SyncOutPlanner.newBase(p.base, p.states, deferredPaths))
-        return Result(outcomes, errors, toCopy.size + toDelete.size, rejected, p.files.count { (fileDecisions[it.path] ?: FileDecision.Defer) == FileDecision.Defer }, keptBoth)
+        return Result(outcomes, errors, toCopy.size + toDelete.size, rejected, p.files.count { (fileDecisions[it.path] ?: FileDecision.Defer) == FileDecision.Defer }, keptBoth, notes)
     }
 
     internal fun applyBranch(
@@ -316,6 +318,8 @@ class SyncOut(private val paths: ProjectPaths) {
         agentIdent: String,
         outcomes: MutableMap<String, CommitOutcome>,
         errors: MutableList<String>,
+        base: Manifest = emptyMap(),
+        notes: MutableList<String> = ArrayList(),
     ) {
         val accepted = items.filter { decisions[it.info.sha] is CommitDecision.Accept }
         items.forEach { c ->
@@ -358,6 +362,8 @@ class SyncOut(private val paths: ProjectPaths) {
             val touched = accepted.flatMap { hg.changedPathsOf(it.info.sha) }.toSet()
             g.dirtyPaths().filter { it in touched }.sorted()
         } else emptyList()
+        // those still as the last sync or review left them: an earlier state of the agent's work, not edits of yours
+        val unchanged = stashed.filter { path -> base[path]?.let { it == hashOf(File(g.dir, path)) } == true }.toSet()
         if (stashed.isNotEmpty()) {
             val r = g.git("stash", "push", "--quiet", "--include-untracked", "-m", STASH_MESSAGE, "--", *stashed.toTypedArray())
             if (!r.ok) {
@@ -406,22 +412,31 @@ class SyncOut(private val paths: ProjectPaths) {
             }
         } finally {
             worktree?.let { hg.git("worktree", "remove", "--force", it.path); it.deleteRecursively() }
-            if (stashed.isNotEmpty()) restoreStash(g, stashed, errors)
+            if (stashed.isNotEmpty()) restoreStash(g, stashed, unchanged, errors, notes)
         }
     }
 
     /**
      * Puts back the changes set aside before applying the commits. Changes the agent's commits already contain merge
-     * cleanly. On a clash the files are left as in the branch and the changes stay in the stash: nothing is lost.
+     * cleanly. On a clash the files are left as in the branch. If none of them was edited on the host since the last
+     * sync or review ([unchanged]: they held an earlier state of the agent's own work, which its commit supersedes),
+     * the stash is dropped; otherwise it stays, and nothing of yours is lost.
      */
-    private fun restoreStash(g: HostGit, paths: List<String>, errors: MutableList<String>) {
+    private fun restoreStash(g: HostGit, paths: List<String>, unchanged: Set<String>, errors: MutableList<String>, notes: MutableList<String>) {
         if (g.git("stash", "pop", "--quiet").ok) return
         for (p in paths) {
             g.git("reset", "-q", "--", p)
             if (g.git("cat-file", "-e", "HEAD:$p").ok) g.git("checkout", "-q", "HEAD", "--", p) else File(g.dir, p).delete()
         }
-        errors += "Your uncommitted changes to ${paths.joinToString()} clash with the agent's commits: they are saved in the git stash " +
-            "(\"$STASH_MESSAGE\"). Run git stash pop in the repository and resolve the conflicts."
+        val yours = paths.filter { it !in unchanged }
+        if (yours.isEmpty()) {
+            g.git("stash", "drop", "--quiet")
+            notes += "${paths.joinToString()}: the uncommitted version on the host came from an earlier review or sync and was " +
+                "not edited since; the agent's commit replaces it."
+        } else {
+            errors += "Your uncommitted changes to ${yours.joinToString()} clash with the agent's commits: they are saved in the git stash " +
+                "(\"$STASH_MESSAGE\"). Run git stash pop in the repository and resolve the conflicts."
+        }
     }
 
     /** The lines of git's output that say why it failed. */

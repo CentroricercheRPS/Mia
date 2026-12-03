@@ -234,6 +234,28 @@ class Ui(val app: App, val mia: Mia) {
 }
 
 /** Log area that follows the tail (build, install and sync output). */
+/** Appends [text] broken at spaces to fit the area (the text area does not wrap), continuation lines indented. */
+fun TextArea.appendWrapped(text: String) {
+    val width = (bounds.width - 4).takeIf { it >= 40 } ?: 100
+    wrapText(text, width).forEach { appendLine(it) }
+}
+
+internal fun wrapText(text: String, width: Int): List<String> {
+    val out = ArrayList<String>()
+    var line = StringBuilder()
+    for (word in text.split(' ')) {
+        val indent = if (out.isEmpty()) "" else "  "
+        if (line.isNotEmpty() && indent.length + line.length + 1 + word.length > width) {
+            out += indent + line
+            line = StringBuilder()
+        }
+        if (line.isNotEmpty()) line.append(' ')
+        line.append(word)
+    }
+    if (line.isNotEmpty() || out.isEmpty()) out += (if (out.isEmpty()) "" else "  ") + line
+    return out
+}
+
 fun Column.logArea(title: String? = null): TextArea = textArea("") {
     editable = false
     followTail = true
