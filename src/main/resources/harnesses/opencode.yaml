@@ -17,6 +17,8 @@ env:
   OPENCODE_DISABLE_AUTOUPDATE: "1"
 requires: [node]
 verify: opencode --version
+# 1.x was the opencode-ai package
+minVersion: "2.0.0"
 # A private server for each run instead of the shared background service: nothing keeps running after the harness.
 args: [--standalone]
 notes: >-

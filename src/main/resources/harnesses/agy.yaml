@@ -6,12 +6,12 @@ install:
   latestUrl: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"
   script: |
     case "$(uname -m)" in x86_64|amd64) a=amd64 ;; aarch64|arm64) a=arm64 ;; *) echo "unsupported architecture"; exit 1 ;; esac
-    m=$(curl -fsSL "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_$a.json")
+    m=$(curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_$a.json")
     key() { printf '%s' "$m" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
     v=$(key version); u=$(key url); s=$(key sha512)
     [ "$v" = "$VERSION" ] || { echo "Only the latest version ($v) can be installed, not $VERSION"; exit 1; }
     case "$u" in https://storage.googleapis.com/antigravity-public/*.tar.gz) ;; *) echo "unexpected download URL: $u"; exit 1 ;; esac
-    curl -fsSL "$u" -o /tmp/agy.tar.gz
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 "$u" -o /tmp/agy.tar.gz
     echo "$s  /tmp/agy.tar.gz" | sha512sum -c -
     mkdir -p /tmp/agy && tar -xzf /tmp/agy.tar.gz -C /tmp/agy antigravity
     cp /tmp/agy/antigravity "$PREFIX/bin/agy" && chmod 755 "$PREFIX/bin/agy"

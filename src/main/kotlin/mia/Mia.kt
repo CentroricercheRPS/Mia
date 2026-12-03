@@ -15,6 +15,7 @@ import mia.harness.HarnessRegistry
 import mia.harness.HarnessStore
 import mia.harness.Installer
 import mia.harness.LatestInfo
+import mia.harness.Versions
 import mia.network.DomainStat
 import mia.network.ProxyLog
 import mia.project.FolderBinding
@@ -96,7 +97,9 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     /** Removes the agent images no project uses any more (e.g. after a stack change or a deletion). */
     fun pruneAgentImages() {
-        val used = store.list().mapNotNull { runCatching { generator.agentImage(it) }.getOrNull() }.toSet()
+        // the installer's images too: without them every harness installation would rebuild its image
+        val installers = harnesses.all().map { installerProject(it.descriptor.name) }
+        val used = (store.list() + installers).mapNotNull { runCatching { generator.agentImage(it) }.getOrNull() }.toSet()
         Docker.imageTags(Volumes.AGENT_REPO).filter { it !in used }.forEach { Docker.removeImage(it) }
         // proxy images of earlier Mia versions (including the old mia-proxy:latest)
         Docker.imageTags(Generator.PROXY_REPO).filter { it != Generator.PROXY_IMAGE }.forEach { Docker.removeImage(it) }
@@ -388,8 +391,9 @@ class Mia(val home: MiaHome = MiaHome.default()) {
      * or the harness had no active version yet.
      */
     fun installHarness(name: String, version: String?, activate: Boolean, progress: Progress): String {
-        val inst = installer(name, progress)
         val d = harnesses.get(name).descriptor
+        version?.let { requireSupported(d, it) }
+        val inst = installer(name, progress)
         val v = version ?: inst.latest(d).version
         inst.install(d, v, progress)
         if (activate || activeVersion(name) == null) useHarness(name, v)
@@ -398,6 +402,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     /** Makes [version] the active one for every project; it takes effect at each project's next session. */
     fun useHarness(name: String, version: String) {
+        requireSupported(harnesses.get(name).descriptor, version)
         if (version !in harnessStore.versionsOf(name)) throw MiaException("$name $version is not installed.")
         store.saveGlobal(global.copy(harnessVersions = global.harnessVersions + (name to version)))
     }
@@ -409,9 +414,18 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         store.saveGlobal(global.copy(harnessMirror = u))
     }
 
+    private fun supported(d: HarnessDescriptor, version: String) = d.minVersion == null || Versions.compare(version, d.minVersion) >= 0
+
+    private fun requireSupported(d: HarnessDescriptor, version: String) {
+        if (!supported(d, version)) {
+            throw MiaException("${d.title} $version is older than ${d.minVersion}, the first version this descriptor installs (the package changed): install the latest instead.")
+        }
+    }
+
     /** Installed version just before the active one. */
     fun previousVersion(name: String): String? {
-        val vs = harnessStore.versionsOf(name)
+        val d = harnesses.get(name).descriptor
+        val vs = harnessStore.versionsOf(name).filter { supported(d, it) }
         val i = vs.indexOf(activeVersion(name))
         return if (i > 0) vs[i - 1] else null
     }

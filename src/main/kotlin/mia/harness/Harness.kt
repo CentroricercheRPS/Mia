@@ -78,6 +78,11 @@ data class HarnessDescriptor(
      * Continue still skips the sync and opens the harness as usual: the conversation is resumed from inside it.
      */
     val resumeArgs: List<String> = emptyList(),
+    /**
+     * Oldest version this descriptor can install, when the package changed (e.g. opencode 2 is @opencode/cli, 1.x was
+     * opencode-ai): an older active version counts as not installed, and installing or using one is refused.
+     */
+    val minVersion: String? = null,
     /** Notes shown in the TUI (e.g. limits of that harness's policies). */
     val notes: String? = null,
 ) {

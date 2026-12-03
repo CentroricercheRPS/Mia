@@ -4,6 +4,7 @@ import com.samskivert.mustache.Mustache
 import mia.core.MiaException
 import mia.harness.Domains
 import mia.harness.HarnessRegistry
+import mia.harness.Versions
 import mia.project.FolderBinding
 import mia.project.GlobalConfig
 import mia.project.Mirror
@@ -113,9 +114,17 @@ class Generator(private val harnesses: HarnessRegistry, private val global: Glob
         return Domains.normalize(h.installDomains + mirror)
     }
 
-    /** The project with its harness at the globally active version (the project only remembers which harness). */
+    /**
+     * The project with its harness at the globally active version (the project only remembers which harness). A
+     * version older than the descriptor's minVersion counts as none: it belongs to a package the descriptor no longer
+     * installs.
+     */
     fun resolveHarness(p: Project): Project =
-        p.harness?.let { h -> p.copy(harness = h.copy(version = global.harnessVersions[h.name] ?: h.version)) } ?: p
+        p.harness?.let { h ->
+            val min = runCatching { harnesses.get(h.name).descriptor.minVersion }.getOrNull()
+            val v = (global.harnessVersions[h.name] ?: h.version)?.takeIf { min == null || Versions.compare(it, min) >= 0 }
+            p.copy(harness = h.copy(version = v))
+        } ?: p
 
     fun generate(project: Project): Output {
         val p = resolveHarness(project)

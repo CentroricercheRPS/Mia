@@ -242,6 +242,7 @@ runtimeDomains: [api.example.com]
 stateDir: /home/mia/.my-agent
 sessions: [sessions/, history.jsonl]   # per-project data inside stateDir ("/" = directory)
 resumeArgs: [--continue]              # resumes the last conversation (only if it is per project)
+minVersion: "2.0.0"                   # optional: older versions belong to a package it no longer installs
 ```
 
 ## What Mia does NOT cover

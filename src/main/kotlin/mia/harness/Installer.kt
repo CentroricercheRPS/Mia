@@ -99,7 +99,7 @@ class Installer(private val compose: Compose) {
             InstallMethod.Pip -> {
                 val pkg = check(i.`package`!!, "pip package")
                 val base = System.getenv("MIA_PYPI_JSON") ?: "https://pypi.org/pypi"
-                val out = capture("curl -fsSL ${shellQuote("$base/$pkg/json")}")
+                val out = capture("curl $CURL_OPTS ${shellQuote("$base/$pkg/json")}")
                 val json = Json.parseToJsonElement(jsonPart(out)).jsonObject
                 val v = json["info"]!!.jsonObject["version"]!!.jsonPrimitive.content
                 val up = json["releases"]?.jsonObject?.get(v)?.jsonArray?.firstOrNull()?.jsonObject?.get("upload_time_iso_8601")?.jsonPrimitive?.content
@@ -108,15 +108,35 @@ class Installer(private val compose: Compose) {
             InstallMethod.Binary, InstallMethod.Script -> {
                 val url = i.latestUrl ?: throw MiaException("For ${d.name}, specify the version to install (latestUrl is missing).")
                 if (!safeUrl.matches(url)) throw MiaException("Invalid latestUrl")
-                val body = capture("curl -fsSL ${shellQuote(url)}")
-                // plain text (first line) or a JSON release manifest with a "version" field
-                val v = (if (body.trimStart().startsWith("{")) Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) else null)
-                    ?.removePrefix("v")
-                    ?: body.lineSequence().map { it.trim().removePrefix("v") }.firstOrNull { it.isNotEmpty() && !it.startsWith("{") }
-                    ?: throw MiaException("No version found at $url")
-                LatestInfo(check(v, "version"), null)
+                // markers: docker compose writes its own progress lines ("Container … Creating") to the same output
+                val out = capture("echo $BEGIN && curl $CURL_OPTS ${shellQuote(url)} && echo && echo $END")
+                LatestInfo(check(versionFrom(between(out), url), "version"), null)
             }
         }
+    }
+
+    companion object {
+        private const val BEGIN = "@@MIA-BEGIN@@"
+        private const val END = "@@MIA-END@@"
+
+        /** Retries the transient failures of the path to the release servers (resets during the TLS handshake). */
+        const val CURL_OPTS = "-fsSL --retry 3 --retry-all-errors --connect-timeout 20"
+
+        /** What the command printed between the markers, without the lines docker compose adds around it. */
+        fun between(out: String): String {
+            val lines = out.lines().map { it.trimEnd('\r') }
+            val s = lines.indexOfFirst { it.trim() == BEGIN }
+            val e = lines.indexOfLast { it.trim() == END }
+            if (s < 0 || e <= s) throw MiaException("Unexpected response:${out.take(300)}")
+            return lines.subList(s + 1, e).joinToString("\n")
+        }
+
+        /** Version from a latestUrl body: a JSON release manifest with a "version" field, or plain text (first line). */
+        fun versionFrom(body: String, url: String): String =
+            (if (body.trimStart().startsWith("{")) Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) else null)
+                ?.removePrefix("v")
+                ?: body.lineSequence().map { it.trim().removePrefix("v") }.firstOrNull { it.isNotEmpty() && !it.startsWith("{") }
+                ?: throw MiaException("No version found at $url")
     }
 
     private fun jsonPart(out: String): String {
@@ -145,11 +165,11 @@ class Installer(private val compose: Compose) {
                 val shaCmd = i.sha256[version]?.let { "echo ${shellQuote(it)}" }
                     ?: i.sha256Url?.replace("{version}", version)?.let { u ->
                         if (!safeUrl.matches(u)) throw MiaException("Invalid sha256Url")
-                        "curl -fsSL ${shellQuote(u)} | cut -d' ' -f1"
+                        "curl $CURL_OPTS ${shellQuote(u)} | cut -d' ' -f1"
                     }
                     ?: throw MiaException("No checksum for ${d.name} $version")
                 buildString {
-                    append("curl -fsSL ${shellQuote(url)} -o /tmp/mia-dl && SHA=$($shaCmd) && [ -n \"\$SHA\" ] ")
+                    append("curl $CURL_OPTS ${shellQuote(url)} -o /tmp/mia-dl && SHA=$($shaCmd) && [ -n \"\$SHA\" ] ")
                     append("&& echo \"\$SHA  /tmp/mia-dl\" | sha256sum -c - && mkdir -p $p/bin ")
                     if (i.archivePath != null) {
                         append("&& mkdir -p /tmp/mia-x && tar -xzf /tmp/mia-dl -C /tmp/mia-x ")

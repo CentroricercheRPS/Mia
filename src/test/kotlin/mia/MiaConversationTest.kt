@@ -50,6 +50,17 @@ class MiaConversationTest {
     }
 
     @Test
+    fun `an active version older than the descriptor's minVersion counts as not installed`() {
+        val mia = mia()
+        val oc = p.copy(harness = HarnessRef("opencode"))
+        store.saveGlobal(GlobalConfig(harnessVersions = mapOf("opencode" to "1.19.6")))
+        assertNull(mia.generator.resolveHarness(oc).harness?.version, "opencode 1.x was another package")
+        assertTrue(runCatching { mia.useHarness("opencode", "1.19.6") }.exceptionOrNull()?.message.orEmpty().contains("older than 2.0.0"))
+        store.saveGlobal(GlobalConfig(harnessVersions = mapOf("opencode" to "2.4.4")))
+        assertEquals("2.4.4", mia.generator.resolveHarness(oc).harness?.version)
+    }
+
+    @Test
     fun `resuming adds the harness's resume arguments`() {
         val mia = mia()
         assertEquals(listOf("claude"), mia.harnessCommand(p))
