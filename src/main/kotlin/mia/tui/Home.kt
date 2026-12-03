@@ -34,6 +34,7 @@ class HomeScreen(ui: Ui) : Screen(ui) {
             button("&Delete") { list.selectedItem?.let { delete(it) } }
             button("&Harnesses") { ui.push(HarnessScreen(ui)) }
             button("Dia&gnostics") { ui.push(DoctorScreen(ui)) }
+            button("Clean up a&ll") { purge() }
             button("&Quit") { ui.quit() }
         }
         if (mia.store.list().isEmpty()) label("No projects yet: create the first one with New project.", LabelStyle.Muted)
@@ -46,6 +47,31 @@ class HomeScreen(ui: Ui) : Screen(ui) {
         ui.background({ projects.associate { it.name to mia.isRunning(it) } }, onError = {}) { m ->
             running.putAll(m)
             list.items = mia.store.list()
+        }
+    }
+
+    /** Everything Mia keeps in Docker goes: two confirmations, the second typed. */
+    private fun purge() {
+        ui.confirm(
+            "Clean up all",
+            "Remove EVERYTHING Mia keeps in Docker? Every project's containers are stopped, and these are deleted:\n" +
+                "- the agents' working copies, with the changes not yet brought back to the host;\n" +
+                "- the conversations and the harness logins;\n" +
+                "- the installed harnesses, the shared caches and the proxy logs;\n" +
+                "- every Mia image (rebuilt at the next session).\n\n" +
+                "Your folders on the host and the project settings are not touched: the next session copies the folders afresh.",
+            yes = "Continue", no = "Cancel",
+        ) { ok ->
+            if (!ok) return@confirm
+            ui.prompt("Clean up all", "This cannot be undone. Type delete to confirm.") { typed ->
+                if (typed.trim() != "delete") return@prompt ui.message("Cleanup cancelled.")
+                ui.background({ pr -> mia.purgeAll(pr) }) { r ->
+                    val msg = "Cleanup done: ${r.volumes} volumes and ${r.images} images removed."
+                    if (r.failed.isEmpty()) ui.message(msg, LabelStyle.Success)
+                    else ui.alert("Clean up all", "$msg\n\nNot removed (in use by containers outside Mia?):\n" + r.failed.joinToString("\n"))
+                    refreshState()
+                }
+            }
         }
     }
 

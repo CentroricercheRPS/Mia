@@ -95,6 +95,58 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         runCatching { pruneAgentImages() }
     }
 
+    data class PurgeResult(val volumes: Int, val images: Int, val failed: List<String>)
+
+    /**
+     * Removes everything Mia keeps in Docker: containers and networks of every project and of the installer, every
+     * Mia volume (working copies, conversations, logins, installed harnesses, caches, logs) and every Mia image.
+     * Projects stay, but forget what the agent had: the next session copies the host folders afresh. Refused while
+     * another Mia instance runs a session.
+     */
+    fun purgeAll(progress: Progress): PurgeResult {
+        val projects = store.list()
+        val busy = projects.filter { locks.holds(it.name) || locks.heldElsewhere(it.name) }
+        if (busy.isNotEmpty()) throw MiaException("A session is open on ${busy.joinToString { it.name }}: finish it (or close that Mia) before the cleanup.")
+        val failed = mutableListOf<String>()
+        projects.forEach { p ->
+            progress.step("Stopping ${p.name}…")
+            if (runCatching { compose(p).down() }.getOrDefault(0) != 0) failed += "containers of ${p.name}"
+        }
+        if (File(installerPaths.generated, "compose.yaml").isFile) runCatching { Compose(installerName, installerPaths).down() }
+
+        progress.step("Removing the volumes…")
+        val known = projects.flatMap { p ->
+            p.folders.map { Volumes.folder(p.name, it.name) } +
+                listOf(Volumes.proxyLog(p.name), Volumes.sessions(p.name), Volumes.conf(p.name), Volumes.tmp(p.name))
+        }.toSet() + global.harnessVolume
+        val volumes = purgeTargets(Docker.volumes(), known)
+        volumes.forEach { v -> if (!Docker.removeVolume(v).ok) failed += "volume $v" }
+
+        progress.step("Removing the images…")
+        val images = listOf(Volumes.AGENT_REPO, Generator.PROXY_REPO, SyncHelper.REPO).flatMap { Docker.imageTags(it) } +
+            projects.map { Volumes.legacyAgentImage(it.name) }.filter { Docker.imageExists(it) }
+        images.forEach { i -> if (!Docker.removeImage(i).ok) failed += "image $i" }
+        helper.forget()
+
+        // what Mia recorded about the volumes no longer holds: manifests, git bases, conversations
+        projects.forEach { paths(it).state.deleteRecursively() }
+        store.saveGlobal(global.copy(harnessVersions = emptyMap()))
+        log(projects, "full cleanup: ${volumes.size} volumes and ${images.size} images removed" + if (failed.isEmpty()) "" else ", not removed: ${failed.joinToString()}")
+        return PurgeResult(volumes.size - failed.count { it.startsWith("volume ") }, images.size - failed.count { it.startsWith("image ") }, failed)
+    }
+
+    private fun log(projects: List<Project>, message: String) = projects.forEach { log(it, message) }
+
+    /**
+     * Mia's volumes among [all] (name to labels): those it created (mia.* labels), those of its compose projects
+     * (mia-*), and the [known] names of the current projects. A volume of someone else is never matched by name alone.
+     */
+    internal fun purgeTargets(all: List<Pair<String, String>>, known: Set<String>): List<String> =
+        all.filter { (name, labels) ->
+            val l = labels.split(',').map { it.trim() }
+            name in known || (name.startsWith("mia-") && l.any { it.startsWith("mia.") || it.startsWith("com.docker.compose.project=mia-") })
+        }.map { it.first }
+
     /** Removes the agent images no project uses any more (e.g. after a stack change or a deletion). */
     fun pruneAgentImages() {
         // the installer's images too: without them every harness installation would rebuild its image

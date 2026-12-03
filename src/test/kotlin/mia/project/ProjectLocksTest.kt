@@ -3,6 +3,7 @@ package mia.project
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -18,6 +19,7 @@ class ProjectLocksTest {
         assertTrue(a.acquire("p"), "re-entrant in the same instance")
         assertFalse(b.acquire("p"))
         assertTrue(b.heldElsewhere("p"))
+        assertEquals(ProcessHandle.current().pid(), b.holder("p")?.first, "the other instances can tell which process holds it")
         assertFalse(a.heldElsewhere("p"), "its own lock does not block it")
         assertTrue(b.acquire("q"), "other projects stay free")
         a.release("p")

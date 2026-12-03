@@ -280,6 +280,12 @@ minVersion: "2.0.0"                   # optional: older versions belong to a pac
 copies, conversations and proxy log. Agent images no project uses any more are removed automatically; shared
 volumes are kept.
 
+**Clean up all** on the home screen removes everything Mia keeps in Docker: every project's containers and
+networks, every Mia volume (working copies with their pending changes, conversations, harness logins, installed
+harnesses, caches, proxy logs) and every Mia image. It asks twice, the second time for the word `delete`, and is
+refused while another Mia runs a session. Projects and host folders stay: Mia forgets what the agents had, and the
+next session copies the folders afresh (and reinstalls the harness).
+
 To clear the shared caches: `docker volume ls -q | grep '^mia-cache-' | xargs -r docker volume rm`.
 To remove everything (after bringing back any pending work), stop every project, then remove the `mia-` volumes,
 images and networks, `~/.mia`, and in each host repository the `refs/remotes/agent/*` refs:

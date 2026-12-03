@@ -26,8 +26,18 @@ class ProjectLocks(private val dirOf: (String) -> File) {
         val lock = try { ch.tryLock() } catch (_: OverlappingFileLockException) { null }
         if (lock == null) { ch.close(); return false }
         held[name] = ch to lock
+        // who holds it, for the other instances: the OS lock does not say, and on Windows a locked file cannot be read
+        runCatching { owner(name).writeText("${ProcessHandle.current().pid()}\t${java.time.LocalDateTime.now().withNano(0)}\n") }
         return true
     }
+
+    private fun owner(name: String): File = File(dirOf(name), "session.owner")
+
+    /** The Mia instance that last took the lock: its process id and when, or null if unknown. */
+    fun holder(name: String): Pair<Long, String>? = runCatching {
+        val (pid, since) = owner(name).readText().trim().split('\t', limit = 2)
+        pid.toLong() to since
+    }.getOrNull()
 
     @Synchronized
     fun release(name: String) {

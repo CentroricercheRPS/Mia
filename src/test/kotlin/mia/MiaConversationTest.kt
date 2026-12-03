@@ -68,6 +68,24 @@ class MiaConversationTest {
     }
 
     @Test
+    fun `the cleanup takes Mia's volumes and never someone else's`() {
+        val all = listOf(
+            "mia-p-f-app" to "mia.project=p",
+            "mia-hstate-codex" to "mia.harness=codex",
+            "mia-cache-m2" to "mia.kind=cache",
+            "mia-p-proxylog" to "com.docker.compose.project=mia-p,com.docker.compose.volume=proxylog",
+            "mia-old-f-x" to "",                    // a project deleted without its volumes, unlabelled
+            "mia-gone-f-x" to "mia.project=gone",   // a project deleted without its volumes, labelled
+            "mia-data" to "",                       // not Mia's: same prefix, no labels
+            "postgres" to "com.docker.compose.project=shop",
+        )
+        assertEquals(
+            listOf("mia-p-f-app", "mia-hstate-codex", "mia-cache-m2", "mia-p-proxylog", "mia-old-f-x", "mia-gone-f-x"),
+            mia().purgeTargets(all, setOf("mia-old-f-x")),
+        )
+    }
+
+    @Test
     fun `resuming adds the harness's resume arguments`() {
         val mia = mia()
         assertEquals(listOf("claude"), mia.harnessCommand(p))

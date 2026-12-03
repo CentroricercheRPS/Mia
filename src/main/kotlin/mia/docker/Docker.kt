@@ -44,6 +44,11 @@ object Docker {
 
     fun removeVolume(name: String): ProcResult = Proc.run(listOf(Docker.exe, "volume", "rm", name), timeoutSec = 120)
 
+    /** Every local volume: name to its labels as docker prints them ("k=v,k2=v2"). */
+    fun volumes(): List<Pair<String, String>> =
+        Proc.run(listOf(Docker.exe, "volume", "ls", "--format", "{{.Name}}\t{{.Labels}}"), timeoutSec = 60).orThrow("Listing the volumes")
+            .out.lines().filter { it.isNotBlank() }.map { it.substringBefore('\t').trim() to it.substringAfter('\t', "").trim() }
+
     /** Tags ("repo:tag") of the local images of a repository. */
     fun imageTags(repository: String): List<String> =
         Proc.run(listOf(Docker.exe, "images", "--format", "{{.Repository}}:{{.Tag}}", repository), timeoutSec = 60)
@@ -105,7 +110,13 @@ class Compose(private val project: String, private val paths: ProjectPaths) {
  * It runs with no network and no capabilities, except the few needed to write files with the right owner.
  */
 class SyncHelper(private val home: MiaHome) {
-    val image: String by lazy { ensureImage() }
+    @Volatile private var built: String? = null
+
+    /** The helper image, built if missing (checked again after [forget], e.g. once a cleanup removed it). */
+    val image: String get() = built ?: ensureImage().also { built = it }
+
+    /** The image may have been removed: the next use checks it again. */
+    fun forget() { built = null }
 
     private fun resource(name: String) = javaClass.getResource("/sync/$name")!!.readBytes()
 
@@ -113,7 +124,7 @@ class SyncHelper(private val home: MiaHome) {
         val dockerfile = resource("Dockerfile")
         val script = resource("mia-sync.sh")
         val hash = MessageDigest.getInstance("SHA-256").digest(dockerfile + script).joinToString("") { "%02x".format(it) }.take(12)
-        val tag = "mia-sync:$hash"
+        val tag = "$REPO:$hash"
         if (Proc.run(listOf(Docker.exe, "image", "inspect", tag), timeoutSec = 60).ok) return tag
         val dir = File(home.imagesDir, "sync").apply { mkdirs() }
         File(dir, "Dockerfile").writeBytes(dockerfile)
@@ -121,7 +132,7 @@ class SyncHelper(private val home: MiaHome) {
         File(dir, "mia-sync.sh").writeText(String(script, Charsets.UTF_8).replace("\r\n", "\n"))
         Proc.run(listOf(Docker.exe, "build", "-t", tag, dir.path), timeoutSec = 1800).orThrow("Building helper image $tag")
         // helpers of previous Mia versions are no longer used
-        Docker.imageTags("mia-sync").filter { it != tag }.forEach { Docker.removeImage(it) }
+        Docker.imageTags(REPO).filter { it != tag }.forEach { Docker.removeImage(it) }
         return tag
     }
 
@@ -176,6 +187,8 @@ class SyncHelper(private val home: MiaHome) {
     }
 
     companion object {
+        const val REPO = "mia-sync"
+
         fun hostMount(dir: File, readOnly: Boolean) = Mount(Os.dockerPath(dir), "/host", readOnly)
         fun volumeMount(volume: String, readOnly: Boolean) = Mount(volume, "/agent", readOnly)
         fun workMount(dir: File) = Mount(Os.dockerPath(dir), "/mia-work", true)

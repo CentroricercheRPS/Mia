@@ -259,7 +259,7 @@ fun Screen.lockedView(name: String): Widget = dev.billionaire.column(spacing = 1
     header(
         "Session in use: $name",
         "Another Mia instance is running a session on $name (start, harness or review). " +
-            "From here you can open a Shell in the running agent, or come back when that session is finished.",
+            "From here you can open a Shell in the running agent, or come back when that session is finished." + holderHint(name),
     )
     row { button("&Back", ButtonVariant.Primary) { ui.back() } }
 }
@@ -267,6 +267,18 @@ fun Screen.lockedView(name: String): Widget = dev.billionaire.column(spacing = 1
 /** Alert when another Mia instance holds the project's lock; true if the action must not go on. */
 fun Screen.blockedByOtherSession(name: String, action: String): Boolean {
     if (!mia.locks.heldElsewhere(name)) return false
-    ui.alert(action, "Another Mia instance is running a session on $name. $action is not available until it ends; a Shell is.")
+    ui.alert(action, "Another Mia instance is running a session on $name. $action is not available until it ends; a Shell is." + holderHint(name))
     return true
+}
+
+/**
+ * Which process holds the lock. The OS frees it when that process ends, so a lock that stays means a Mia still
+ * running somewhere: in another terminal, suspended (Ctrl+Z), or stuck.
+ */
+private fun Screen.holderHint(name: String): String {
+    val (pid, since) = mia.locks.holder(name) ?: return ""
+    val cmd = ProcessHandle.of(pid).flatMap { it.info().command() }.orElse(null)
+    return "\n\nIt is held by process $pid${cmd?.let { " ($it)" } ?: ""}, since $since. If that Mia is not in use " +
+        "(another terminal, suspended with Ctrl+Z, or stuck), end it with: kill $pid. The session's containers keep running; " +
+        "Finish session then reviews and stops them as usual."
 }
