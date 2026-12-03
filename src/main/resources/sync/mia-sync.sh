@@ -101,6 +101,9 @@ case "$cmd" in
     state="$1"; sess="$2"; h="$3"; uid="$4"; gid="$5"; root="$6"
     case "$h" in */*|*..*|"") echo "invalid harness: $h" >&2; exit 2;; esac
     chown "$uid:$gid" "$sess"; chmod 700 "$sess"
+    # This runs before the agent first mounts STATE: a volume that is no longer empty does not take its owner from
+    # the image directory, so without this the harness could not write its own state (login, config, temp files).
+    chown "$uid:$gid" "$state"; chmod u+rwx "$state"
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     # Both volumes are writable by the agent: no symbolic link in them is ever followed (a planted link would
     # make this root process chown or write elsewhere, e.g. into the archive).
