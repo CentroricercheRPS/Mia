@@ -30,13 +30,17 @@ import mia.sync.PreparedSyncOut
 import mia.sync.SyncOut
 
 /**
- * End of session: review of the agent's commits (with editable messages), then of the uncommitted files,
- * then application on the host. Nothing reaches the host without an explicit choice.
+ * Review of the agent's commits (with editable messages), then of the uncommitted files, then application on the
+ * host. Nothing reaches the host without an explicit choice. It can run at any time, also from a second Mia while
+ * the agent keeps working: it works on a picture of the changes taken when it opens. When no other Mia holds the
+ * session (the harness has been closed), it ends by offering to stop the containers.
  */
 class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner {
-    override val title = "Finish session · $name"
+    override val title = "Review · $name"
     override val project get() = name
     private var locked = false
+    /** Another Mia holds the session (the agent is at work): the containers are not this review's to stop. */
+    private var midSession = false
     private lateinit var p: Project
     private lateinit var body: Column
     private lateinit var stepLabel: Label
@@ -47,13 +51,31 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
     private var authorMode = SyncOut.AuthorMode.KeepAgent
 
     override fun build(): Widget {
-        locked = !mia.locks.acquire(name)
-        return if (locked) lockedView(name) else content()
+        midSession = !mia.locks.acquire(name)
+        locked = !mia.reviewLocks.acquire(name)
+        return if (locked) reviewBusyView() else content()
+    }
+
+    private fun reviewBusyView(): Widget = column(spacing = 1, padding = PAD) {
+        header(
+            "Review in use: $name",
+            "Another Mia has a review of $name open. Two reviews at once would apply against the same base: " +
+                "finish that one, then retry." + holderHint(name, mia.reviewLocks),
+        )
+        row(spacing = 2) {
+            button("&Retry", ButtonVariant.Primary) { ui.replace(ReviewScreen(ui, name)) }
+            button("&Back") { ui.back() }
+        }
     }
 
     private fun content(): Widget = column(spacing = 1, padding = PAD) {
         p = mia.store.load(name)
-        header("Finish session: ${p.name}", "Review the agent's commits and files. Only what you approve reaches your folders.")
+        header(
+            "Review: ${p.name}",
+            "Review the agent's commits and files. Only what you approve reaches your folders. " +
+                if (midSession) "The agent keeps working: this review shows its changes as they are now, and later ones come at the next review."
+                else "",
+        )
         stepLabel = label("Reading the agent's changes…", LabelStyle.Accent)
         body = column(spacing = 1) { height = Dim.Fill() }
     }
@@ -196,7 +218,7 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
         fun kind(k: FileKind) = when (k) { FileKind.Added -> "new"; FileKind.Modified -> "changed"; FileKind.Deleted -> "deleted" }
         fun showDiff(r: Row) {
             diff.text = "…"
-            ui.background({ r.folder.folder.diff(r.item.path) }, onError = { diff.text = "Diff not available: ${it.message}" }) { diff.text = it.ifBlank { "(no textual differences)" } }
+            ui.background({ r.folder.folder.snapshotDiff(r.item.path, r.folder.snapshot) }, onError = { diff.text = "Diff not available: ${it.message}" }) { diff.text = it.ifBlank { "(no textual differences)" } }
         }
         fun decide(d: FileDecision) {
             val r = lv.selectedItem ?: return
@@ -319,7 +341,7 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
             log.appendLine("Files applied: ${results.sumOf { it.filesApplied }}, discarded: ${results.sumOf { it.filesRejected }}, deferred: ${results.sumOf { it.filesDeferred }}")
             results.flatMap { it.keptBoth }.forEach { log.appendLine("Saved as a copy: $it") }
             results.flatMap { it.commitErrors }.forEach { log.appendLine("WARNING: $it") }
-            stepLabel.text = if (failed > 0) "Done, with commits not applied: review them at the next finish" else "Done. Review and commit the changes in your repository."
+            stepLabel.text = if (failed > 0) "Done, with commits not applied: review them at the next review" else "Done. Review and commit the changes in your repository."
             stepLabel.variant = if (failed > 0) LabelStyle.Warning else LabelStyle.Success
             body.row(spacing = 2) { button("&Done", ButtonVariant.Primary) { finish() } }
             app.requestLayout()
@@ -336,7 +358,7 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
                 if (ui.app.isBackendReady) ui.backTo { s -> s is ProjectScreen || s is HomeScreen }
                 if (!ui.hasProjectScreen()) ui.replace(ProjectScreen(ui, p.name))
             }
-            if (!running) goBack()
+            if (!running || midSession) goBack()
             else ui.confirm("Containers", "Stop the session containers? The working copies stay in the volumes.", yes = "Stop", no = "Leave running") { stop ->
                 if (stop) ui.background({ pr -> mia.down(p, pr) }) { goBack() } else goBack()
             }

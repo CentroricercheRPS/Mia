@@ -155,6 +155,8 @@ class PreparedSyncOut(
     val branchCommits: Map<String, List<String>>,
     val branchTips: Map<String, String>,
     val skippedMerges: List<String>,
+    /** Picture of the agent's changed files taken when the review opened: diffs and copies come from here. */
+    val snapshot: File,
 ) {
     val isEmpty: Boolean get() = files.isEmpty() && commits.isEmpty()
 }
@@ -201,9 +203,22 @@ class SyncOut(private val paths: ProjectPaths) {
             }
         }
         val uncommitted = if (useGit) f.agentUncommitted() else null
-        val files = SyncOutPlanner.files(states, uncommitted, sensitive)
-        return PreparedSyncOut(f, base, states, files, commits, branchCommits, tips, merges)
+        val listed = SyncOutPlanner.files(states, uncommitted, sensitive)
+        // the agent may be working: the review shows and applies a picture of the files, taken now
+        val snapshot = File(paths.work(f.folder.name), "snapshot")
+        progress.step("${f.folder.name}: taking a picture of ${listed.size} changed files")
+        val pictured = f.snapshot(listed.filter { it.kind != FileKind.Deleted }.map { it.path }, snapshot)
+        val atPicture = withPicture(states, listed.map { it.path }.toSet(), pictured)
+        val files = SyncOutPlanner.files(atPicture, uncommitted, sensitive)
+        return PreparedSyncOut(f, base, atPicture, files, commits, branchCommits, tips, merges, snapshot)
     }
+
+    /**
+     * The agent side of the [listed] files as in the picture ([pictured]: path to hash, null or missing if the file
+     * is not there): a file the agent changed again between the manifest and the picture is reviewed as pictured.
+     */
+    internal fun withPicture(states: List<FileState>, listed: Set<String>, pictured: Map<String, String?>): List<FileState> =
+        states.map { s -> if (s.path in listed) s.copy(agent = pictured[s.path]) else s }
 
     var stackSensitive: List<String> = emptyList()
 
@@ -275,15 +290,16 @@ class SyncOut(private val paths: ProjectPaths) {
                 FileDecision.KeepBoth -> {
                     if (item.kind != FileKind.Deleted) {
                         val target = File(f.hostDir, item.path + ".agent")
-                        val r = f.readAgentFile(item.path, target)
-                        if (r.ok) keptBoth += item.path + ".agent" else errors += "${item.path}: copying .agent failed"
+                        val src = File(p.snapshot, item.path)
+                        val ok = src.isFile && runCatching { target.parentFile.mkdirs(); src.copyTo(target, overwrite = true) }.isSuccess
+                        if (ok) keptBoth += item.path + ".agent" else errors += "${item.path}: copying .agent failed"
                     }
                 }
             }
         }
         // files not shown in review (e.g. inside commits) and without a decision are left untouched
         progress.step("${f.folder.name}: writing ${toCopy.size} files to the host, deleting ${toDelete.size}")
-        f.copyToHost(toCopy)
+        f.copyToHost(toCopy, p.snapshot)
         f.deleteInHost(toDelete)
 
         // --- 3. base

@@ -105,6 +105,7 @@ class Ui(val app: App, val mia: Mia) {
         val owners = stack.filterIsInstance<SessionOwner>().map { it.project }.toSet()
         carriedLocks = carriedLocks - owners
         mia.locks.releaseAllExcept(owners + carriedLocks)
+        mia.reviewLocks.releaseAllExcept(stack.filterIsInstance<ReviewScreen>().map { it.project }.toSet())
         content.clear()
         val w = s.build()
         w.height = Dim.Fill()
@@ -275,10 +276,10 @@ fun Screen.blockedByOtherSession(name: String, action: String): Boolean {
  * Which process holds the lock. The OS frees it when that process ends, so a lock that stays means a Mia still
  * running somewhere: in another terminal, suspended (Ctrl+Z), or stuck.
  */
-private fun Screen.holderHint(name: String): String {
-    val (pid, since) = mia.locks.holder(name) ?: return ""
+internal fun Screen.holderHint(name: String, locks: mia.project.ProjectLocks = mia.locks): String {
+    val (pid, since) = locks.holder(name) ?: return ""
     val cmd = ProcessHandle.of(pid).flatMap { it.info().command() }.orElse(null)
     return "\n\nIt is held by process $pid${cmd?.let { " ($it)" } ?: ""}, since $since. If that Mia is not in use " +
         "(another terminal, suspended with Ctrl+Z, or stuck), end it with: kill $pid. The session's containers keep running; " +
-        "Finish session then reviews and stops them as usual."
+        "Review then works as usual."
 }

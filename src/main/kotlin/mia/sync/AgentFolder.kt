@@ -76,36 +76,47 @@ class AgentFolder(
         helper.run(listOf(volumeMount(volume, false)), listOf("chmodx", "/agent"), Privilege.Write, nulList(paths))
     }
 
-    /** agent -> host: ONLY while applying approved changes. */
-    fun copyToHost(paths: Collection<String>) {
-        if (paths.isEmpty()) return
-        val own = Os.hostUidGid?.let { "${it.first}:${it.second}" } ?: "-"
-        val perms = if (Os.isWindows) "windows" else "keep"
+    private val hostOwner: String get() = Os.hostUidGid?.let { "${it.first}:${it.second}" } ?: "-"
+    private val hostPerms: String get() = if (Os.isWindows) "windows" else "keep"
+
+    /**
+     * Copies [paths] from the volume into [dir] (emptied first), so the review works on a fixed picture while the
+     * agent keeps writing: what you see in the diff is what reaches the host. Returns the hash of each copied file
+     * as the manifest computes it (null: gone from the volume meanwhile).
+     */
+    fun snapshot(paths: Collection<String>, dir: File): Map<String, String?> {
+        dir.deleteRecursively()
+        dir.mkdirs()
+        if (paths.isEmpty()) return emptyMap()
         requireOk(
-            helper.run(listOf(volumeMount(volume, true), hostMount(hostDir, false)), listOf("copy", "/agent", "/host", own, perms), Privilege.Write, nulList(paths)),
+            helper.run(listOf(volumeMount(volume, true), SyncHelper.Mount(Os.dockerPath(dir), "/snap", false)), listOf("copy", "/agent", "/snap", hostOwner, hostPerms), Privilege.Write, nulList(paths)),
+            "Taking a picture of the agent's changes (${folder.name})",
+        )
+        return paths.associateWith { hashOf(File(dir, it)) }
+    }
+
+    /** agent -> host: ONLY while applying approved changes, and from the review's picture, not from the live volume. */
+    fun copyToHost(paths: Collection<String>, snapshot: File) {
+        if (paths.isEmpty()) return
+        requireOk(
+            helper.run(listOf(SyncHelper.Mount(Os.dockerPath(snapshot), "/snap", true), hostMount(hostDir, false)), listOf("copy", "/snap", "/host", hostOwner, hostPerms), Privilege.Write, nulList(paths)),
             "Copy to the host (${folder.name})",
         )
+    }
+
+    /** Diff of a file between the host and the review's picture. */
+    fun snapshotDiff(path: String, snapshot: File): String {
+        val r = helper.run(
+            listOf(hostMount(hostDir, true), SyncHelper.Mount(Os.dockerPath(snapshot), "/snap", true)),
+            listOf("diff", "/host/$path", "/snap/$path", path),
+            Privilege.Read,
+        )
+        return r.out.ifBlank { r.err }
     }
 
     fun deleteInHost(paths: Collection<String>) {
         if (paths.isEmpty()) return
         requireOk(helper.run(listOf(hostMount(hostDir, false)), listOf("delete", "/host"), Privilege.Write, nulList(paths)), "Deletion on the host")
-    }
-
-    /** Writes the content of an agent file to [out] (for "keep both"). */
-    fun readAgentFile(path: String, out: File): ProcResult {
-        // rsync the single file into a temporary host folder, then copy it under the chosen name
-        val tmpDir = File(work, "out").apply { deleteRecursively(); mkdirs() }
-        val r = helper.run(
-            listOf(volumeMount(volume, true), SyncHelper.Mount(Os.dockerPath(tmpDir), "/out", false)),
-            listOf("copy", "/agent", "/out", Os.hostUidGid?.let { "${it.first}:${it.second}" } ?: "-", "keep"),
-            Privilege.Write,
-            nulList(listOf(path)),
-        )
-        val f = File(tmpDir, path)
-        if (r.ok && f.isFile) { out.parentFile.mkdirs(); f.copyTo(out, overwrite = true) }
-        tmpDir.deleteRecursively()
-        return r
     }
 
     /** Unified host -> agent diff of a file. */
@@ -162,5 +173,21 @@ class AgentFolder(
     fun bundle(out: File): Boolean {
         val r = helper.runToFile(listOf(volumeMount(volume, true)), listOf("git", "/agent", "bundle", "create", "-", "--branches"), Privilege.Read, out)
         return r.ok && out.length() > 0
+    }
+}
+
+/** Hash of a file as the helper's manifest computes it: sha256 of the content, "L:<target>" for a link, null if absent. */
+internal fun hashOf(f: File): String? {
+    val p = f.toPath()
+    return when {
+        java.nio.file.Files.isSymbolicLink(p) -> "L:" + java.nio.file.Files.readSymbolicLink(p).toString().replace(File.separatorChar, '/')
+        f.isFile -> java.security.MessageDigest.getInstance("SHA-256").let { md ->
+            f.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+        else -> null
     }
 }

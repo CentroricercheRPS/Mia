@@ -78,6 +78,12 @@ Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sour
      files (build, CI, IDE, scripts) are highlighted;
    - deletions must be confirmed separately.
 
+   You can also review **while the agent works**, as often as you like: open Mia in another terminal and press
+   **Review** on the project. The review works on a picture of the agent's changes taken when it opens: the diff
+   you see is exactly what reaches the host, and what the agent writes meanwhile comes at the next review. Only one
+   review runs at a time per project. The review after you exit the harness is the same, and at the end it also
+   offers to stop the containers.
+
 Direct commands: `mia start <p>`, `mia finish <p>`, `mia shell <p>`, `mia status <p>`, `mia regen <p>`,
 `mia list`, `mia doctor`.
 
@@ -87,13 +93,13 @@ Direct commands: `mia start <p>`, `mia finish <p>`, `mia shell <p>`, `mia status
   base, the host and the agent.
 - **At start** only the files changed on the host reach the agent. Agent changes never brought back stay there;
   files changed on both sides become conflicts, and you choose.
-- **At the end** only the files changed by the agent are proposed. With git, only uncommitted ones: the rest is
+- **At the review** only the files changed by the agent are proposed. With git, only uncommitted ones: the rest is
   reviewed as commits.
 - **Git**: `.git` enters the agent, stripped of credential helpers, credentials in URLs, `fsmonitor`, hook paths,
   filters and includes. `.git` never goes back to the host. Commits arrive as a **bundle** (data only) and are
   applied with `cherry-pick` by the host's git. A non-active branch is updated in a temporary worktree, without
   touching your working copy. If you have staged changes, Mia stops.
-- Whatever you defer stays pending in the agent and shows up again at the next finish.
+- Whatever you defer stays pending in the agent and shows up again at the next review.
 
 ### New conversation or continue
 

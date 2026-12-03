@@ -68,7 +68,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
         }
         row(spacing = 2) {
             button("Start sessio&n", ButtonVariant.Primary) { ui.push(SessionScreen(ui, p.name)) }
-            button("&Finish session") { ui.push(ReviewScreen(ui, p.name)) }
+            button("&Review") { ui.push(ReviewScreen(ui, p.name)) }
             button("&Shell") { shell() }
             button("&Verify") { verify() }
             button("Sto&p") { stop() }

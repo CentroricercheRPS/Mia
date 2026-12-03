@@ -11,10 +11,10 @@ import java.nio.file.StandardOpenOption
  * same project at once. It is an OS file lock on `<project>/session.lock`: the OS releases it when the process
  * ends, even abruptly, so a crash never leaves a project locked. A second instance can still open a shell.
  */
-class ProjectLocks(private val dirOf: (String) -> File) {
+class ProjectLocks(private val kind: String = "session", private val dirOf: (String) -> File) {
     private val held = HashMap<String, Pair<FileChannel, FileLock>>()
 
-    private fun file(name: String): File = File(dirOf(name), "session.lock")
+    private fun file(name: String): File = File(dirOf(name), "$kind.lock")
 
     /** Takes the lock (re-entrant in this process); false if another Mia instance holds it. */
     @Synchronized
@@ -31,7 +31,7 @@ class ProjectLocks(private val dirOf: (String) -> File) {
         return true
     }
 
-    private fun owner(name: String): File = File(dirOf(name), "session.owner")
+    private fun owner(name: String): File = File(dirOf(name), "$kind.owner")
 
     /** The Mia instance that last took the lock: its process id and when, or null if unknown. */
     fun holder(name: String): Pair<Long, String>? = runCatching {

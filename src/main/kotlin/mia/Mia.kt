@@ -43,6 +43,12 @@ import java.time.format.DateTimeFormatter
 class Mia(val home: MiaHome = MiaHome.default()) {
     val store = ProjectStore(home)
     val locks = mia.project.ProjectLocks { home.projectDir(it) }
+
+    /**
+     * One review at a time per project, separate from the session lock: a review can run while the agent works (the
+     * session is held by the Mia waiting for the harness), but two reviews would apply against the same base.
+     */
+    val reviewLocks = mia.project.ProjectLocks("review") { home.projectDir(it) }
     val harnesses = HarnessRegistry(home)
     val global get() = store.loadGlobal()
     val helper by lazy { SyncHelper(home) }
