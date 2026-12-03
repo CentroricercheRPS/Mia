@@ -263,8 +263,17 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     /** Hands the terminal over to the harness (or bash). Call it with the TUI closed. */
     fun runInteractive(p: Project, command: List<String>): Int {
         val workdir = p.folders.firstOrNull()?.agent ?: "/workspace"
-        return compose(p).interactive("exec", "-w", workdir, "agent", *command.toTypedArray())
+        return compose(p).interactive("exec", "-w", workdir, *terminalEnv(System.getenv()).toTypedArray(), "agent", *command.toTypedArray())
     }
+
+    /**
+     * The host terminal's capabilities, which docker exec does not pass on: without them the harness sees TERM=xterm
+     * and draws with a reduced palette. Only plain names are passed.
+     */
+    internal fun terminalEnv(env: Map<String, String>): List<String> =
+        listOf("TERM", "COLORTERM", "TERM_PROGRAM").mapNotNull { k ->
+            env[k]?.takeIf { Regex("^[A-Za-z0-9._+-]{1,64}$").matches(it) }?.let { "-e" to "$k=$it" }
+        }.flatMap { listOf(it.first, it.second) }
 
     fun prepareSyncOut(p: Project, progress: Progress): List<PreparedSyncOut> {
         val stackSensitive = generator.effectiveStacks(p).flatMap { it.first.sensitive }
@@ -383,8 +392,13 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     fun latestHarness(name: String, progress: Progress): LatestInfo =
         installer(name, progress).latest(harnesses.get(name).descriptor)
 
-    /** Active version of a harness, shared by every project; null if none was ever installed. */
-    fun activeVersion(name: String): String? = global.harnessVersions[name]
+    /**
+     * Active version of a harness, shared by every project; null if none was ever installed, or if it is older than
+     * the descriptor's minVersion (the next installation then becomes the active one).
+     */
+    fun activeVersion(name: String): String? = global.harnessVersions[name]?.takeIf { v ->
+        runCatching { supported(harnesses.get(name).descriptor, v) }.getOrDefault(true)
+    }
 
     /**
      * Installs a version (the latest if null) in the shared volume. It becomes the active one when [activate] is set

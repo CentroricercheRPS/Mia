@@ -55,9 +55,16 @@ class MiaConversationTest {
         val oc = p.copy(harness = HarnessRef("opencode"))
         store.saveGlobal(GlobalConfig(harnessVersions = mapOf("opencode" to "1.19.6")))
         assertNull(mia.generator.resolveHarness(oc).harness?.version, "opencode 1.x was another package")
+        assertNull(mia.activeVersion("opencode"), "the next installation becomes the active version")
         assertTrue(runCatching { mia.useHarness("opencode", "1.19.6") }.exceptionOrNull()?.message.orEmpty().contains("older than 2.0.0"))
         store.saveGlobal(GlobalConfig(harnessVersions = mapOf("opencode" to "2.4.4")))
         assertEquals("2.4.4", mia.generator.resolveHarness(oc).harness?.version)
+    }
+
+    @Test
+    fun `the host terminal's colours reach the harness, plain names only`() {
+        val env = mapOf("TERM" to "xterm-256color", "COLORTERM" to "truecolor", "TERM_PROGRAM" to "x; rm -rf /", "HOME" to "/home/u")
+        assertEquals(listOf("-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor"), mia().terminalEnv(env))
     }
 
     @Test
