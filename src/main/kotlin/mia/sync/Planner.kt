@@ -144,12 +144,17 @@ enum class CommitOutcome { Applied, AlreadyPresent, Rejected, Deferred, Failed, 
 
 object SyncOutPlanner {
     /**
-     * Files to review: changed in the agent relative to the base. With git, only uncommitted ones
-     * ([uncommitted]); files in commits are reviewed as commits.
+     * Files to review: changed in the agent relative to the base. With git, files in the commits under review
+     * ([committed]) are reviewed as commits, so a committed file is listed only if no such commit touches it: an
+     * earlier review may have brought the agent's uncommitted version to the host, and the agent then deleted or
+     * reverted it without a commit (a removed untracked file, a `git checkout`). Not listing it would leave that
+     * version on the host for good. With [committed] unknown (null) only [uncommitted] files are listed.
      */
-    fun files(states: List<FileState>, uncommitted: Set<String>?, sensitive: SensitivePaths): List<FileItem> =
-        states.filter { it.agentChanged && !it.converged && (uncommitted == null || it.path in uncommitted) }
-            .map { FileItem(it, sensitive.isSensitive(it.path)) }
+    fun files(states: List<FileState>, uncommitted: Set<String>?, sensitive: SensitivePaths, committed: Set<String>? = null): List<FileItem> =
+        states.filter {
+            it.agentChanged && !it.converged &&
+                (uncommitted == null || it.path in uncommitted || (committed != null && it.path !in committed))
+        }.map { FileItem(it, sensitive.isSensitive(it.path)) }
 
     /**
      * New base after sync out: every file changed by the agent takes the agent's value (applied or discarded),

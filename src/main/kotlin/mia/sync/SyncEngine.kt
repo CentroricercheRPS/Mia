@@ -176,11 +176,13 @@ class SyncOut(private val paths: ProjectPaths) {
         val branchCommits = LinkedHashMap<String, List<String>>()
         val tips = LinkedHashMap<String, String>()
         val merges = ArrayList<String>()
+        var committed: MutableSet<String>? = null
         if (useGit) {
             progress.step("${f.folder.name}: importing the agent's commits (bundle)")
             val hg = HostGit(f.hostDir)
             val bundle = File(paths.work(f.folder.name), "agent.bundle")
             if (f.bundle(bundle)) {
+                val inCommits = HashSet<String>().also { committed = it }
                 val agentBranches = hg.fetchBundle(bundle)
                 val gitBase = GitBaseIO.load(paths.gitBase(f.folder.name))
                 val seen = HashSet<String>()
@@ -194,7 +196,12 @@ class SyncOut(private val paths: ProjectPaths) {
                     for (sha in list) {
                         if (!seen.add(sha)) continue
                         val info = hg.commit(sha)
-                        if (info.isMerge) { merges += "${info.short} ${info.subject}"; mine += sha; continue }
+                        if (info.isMerge) {
+                            merges += "${info.short} ${info.subject}"; mine += sha
+                            inCommits += hg.changedPaths("$sha^1", sha)
+                            continue
+                        }
+                        inCommits += hg.changedPathsOf(sha)
                         mine += sha
                         commits += CommitItem(b, info, hg.stat(sha))
                     }
@@ -203,13 +210,13 @@ class SyncOut(private val paths: ProjectPaths) {
             }
         }
         val uncommitted = if (useGit) f.agentUncommitted() else null
-        val listed = SyncOutPlanner.files(states, uncommitted, sensitive)
+        val listed = SyncOutPlanner.files(states, uncommitted, sensitive, committed)
         // the agent may be working: the review shows and applies a picture of the files, taken now
         val snapshot = File(paths.work(f.folder.name), "snapshot")
         progress.step("${f.folder.name}: taking a picture of ${listed.size} changed files")
         val pictured = f.snapshot(listed.filter { it.kind != FileKind.Deleted }.map { it.path }, snapshot)
         val atPicture = withPicture(states, listed.map { it.path }.toSet(), pictured)
-        val files = SyncOutPlanner.files(atPicture, uncommitted, sensitive)
+        val files = SyncOutPlanner.files(atPicture, uncommitted, sensitive, committed)
         return PreparedSyncOut(f, base, atPicture, files, commits, branchCommits, tips, merges, snapshot)
     }
 

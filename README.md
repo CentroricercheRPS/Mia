@@ -93,8 +93,10 @@ Direct commands: `mia start <p>`, `mia finish <p>`, `mia shell <p>`, `mia status
   base, the host and the agent.
 - **At start** only the files changed on the host reach the agent. Agent changes never brought back stay there;
   files changed on both sides become conflicts, and you choose.
-- **At the review** only the files changed by the agent are proposed. With git, only uncommitted ones: the rest is
-  reviewed as commits.
+- **At the review** only the files changed by the agent are proposed. With git, files touched by the commits under
+  review are reviewed as those commits; every other change is proposed as a file. That includes what the agent undid
+  without a commit after an earlier review had brought it to the host (a removed untracked file, a `git checkout`):
+  the review proposes deleting or restoring it, so the host is not left with the old version.
 - **Git**: `.git` enters the agent, stripped of credential helpers, credentials in URLs, `fsmonitor`, hook paths,
   filters and includes. `.git` never goes back to the host. Commits arrive as a **bundle** (data only) and are
   applied with `cherry-pick` by the host's git. A non-active branch is updated in a temporary worktree, without

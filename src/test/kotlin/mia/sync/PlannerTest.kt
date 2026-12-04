@@ -58,6 +58,27 @@ class PlannerTest {
         assertEquals(FileKind.Deleted, all.first { it.path == "d" }.kind)
         val onlyUncommitted = SyncOutPlanner.files(states, setOf("c"), sens)
         assertEquals(listOf("c"), onlyUncommitted.map { it.path })
+        val knownCommits = SyncOutPlanner.files(states, setOf("c"), sens, committed = setOf("d", "e"))
+        assertEquals(listOf("c"), knownCommits.map { it.path }, "files in the commits under review are reviewed as commits")
+    }
+
+    @Test
+    fun `changes an earlier review brought to the host and the agent undid without a commit are listed`() {
+        // an earlier review applied: tmp.txt (new, untracked), m.txt (edited), gone.txt (deleted); base = agent then
+        val base = mapOf("tmp.txt" to "t1", "m.txt" to "m1", "kept.txt" to "k0")
+        val host = mapOf("tmp.txt" to "t1", "m.txt" to "m1", "kept.txt" to "k0")
+        // the agent then removed tmp.txt, ran `git checkout m.txt gone.txt`; none of it shows in git status
+        val agent = mapOf("m.txt" to "m0", "gone.txt" to "g0", "kept.txt" to "k0")
+        val files = SyncOutPlanner.files(ThreeWay.compare(base, host, agent), emptySet(), SensitivePaths(emptyList()), committed = emptySet())
+        assertEquals(mapOf("gone.txt" to FileKind.Added, "m.txt" to FileKind.Modified, "tmp.txt" to FileKind.Deleted), files.associate { it.path to it.kind })
+    }
+
+    @Test
+    fun `a file the agent committed after an earlier review is left to its commit`() {
+        val base = mapOf("tmp.txt" to "t1")
+        val agent = mapOf("tmp.txt" to "t2")
+        val files = SyncOutPlanner.files(ThreeWay.compare(base, base, agent), emptySet(), SensitivePaths(emptyList()), committed = setOf("tmp.txt"))
+        assertTrue(files.isEmpty())
     }
 
     @Test
