@@ -385,6 +385,16 @@ class GeneratorTest {
     }
 
     @Test
+    fun `built-in harnesses list models, except Claude Code which credits itself`() {
+        val all = registry.all().associate { it.descriptor.name to it.descriptor }
+        assertTrue(all.getValue("claude-code").ownCoAuthor)
+        assertTrue(all.getValue("claude-code").models.isEmpty())
+        assertTrue(all.getValue("codex").models.all { it.email == "noreply@openai.com" } && all.getValue("codex").models.isNotEmpty())
+        val base = "name: x\ninstall: { method: npm, package: x }\nbin: [x]\n"
+        assertFailsWith<Exception> { HarnessRegistry.parse(base + "models: [{ name: \"M\", email: \"not-an-address\" }]\n", "test") }
+    }
+
+    @Test
     fun `binary descriptor without checksum is rejected`() {
         assertFailsWith<Exception> {
             HarnessRegistry.parse("name: x\ninstall: { method: binary, url: \"https://x.it/{version}\" }\nbin: [x]\n", "test")

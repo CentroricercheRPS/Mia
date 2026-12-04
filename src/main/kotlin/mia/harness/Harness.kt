@@ -43,6 +43,26 @@ data class PolicyFile(
     val template: String,
 )
 
+/** A model a harness can use, as it appears in the Co-Authored-By line of imported commits. */
+@Serializable
+data class ModelRef(val name: String, val email: String) {
+    val ident: String get() = "$name <$email>"
+
+    companion object {
+        private val nameRe = Regex("""^[A-Za-z0-9][A-Za-z0-9 ._()+/-]{0,63}$""")
+        private val emailRe = Regex("""^[A-Za-z0-9._+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,63}$""")
+
+        fun valid(name: String, email: String): Boolean = nameRe.matches(name) && emailRe.matches(email)
+
+        /** "Name <email>" as typed by the user; null if not in that form. */
+        fun parse(text: String): ModelRef? {
+            val m = Regex("""^(.+?)\s*<([^<>]+)>$""").matchEntire(text.trim()) ?: return null
+            val (n, e) = m.destructured
+            return ModelRef(n.trim(), e.trim()).takeIf { valid(it.name, it.email) }
+        }
+    }
+}
+
 @Serializable
 data class HarnessDescriptor(
     val name: String,
@@ -83,6 +103,13 @@ data class HarnessDescriptor(
      * opencode-ai): an older active version counts as not installed, and installing or using one is refused.
      */
     val minVersion: String? = null,
+    /**
+     * Models the user can declare for this harness (Harnesses screen): the declared one is added to the commits Mia
+     * imports as "Co-Authored-By: <name> <email>". Another model can always be typed in.
+     */
+    val models: List<ModelRef> = emptyList(),
+    /** true when the harness already adds its own Co-Authored-By line to commits (Claude Code): Mia adds none. */
+    val ownCoAuthor: Boolean = false,
     /** Notes shown in the TUI (e.g. limits of that harness's policies). */
     val notes: String? = null,
 ) {
@@ -166,6 +193,7 @@ class HarnessRegistry(private val home: MiaHome) {
             }
             (d.installDomains + d.runtimeDomains).forEach { Domains.require(it) }
             d.policy.forEach { if (!it.target.startsWith("/") || it.target.contains("..")) throw MiaException("$origin: invalid policy target ${it.target}") }
+            d.models.forEach { if (!ModelRef.valid(it.name, it.email)) throw MiaException("$origin: invalid model '${it.name} <${it.email}>'.") }
             d.stateDir?.let { if (!it.startsWith("/home/mia/")) throw MiaException("$origin: stateDir must be under /home/mia/") }
         }
     }

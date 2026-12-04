@@ -28,3 +28,8 @@ notes: >-
   ~/.gemini/antigravity-cli/settings.json and export GEMINI_API_KEY. Only the latest release can be installed,
   and its self-update cannot write to the read-only harness volume: update from Harnesses on the home screen. The runtime
   domains are a best guess; if something is blocked, run once with the open network and promote what it needs.
+models:
+  - { name: "Gemini 3 Pro", email: "noreply@google.com" }
+  - { name: "Gemini 2.5 Pro", email: "noreply@google.com" }
+  - { name: "Claude Sonnet 4.5", email: "noreply@anthropic.com" }
+  - { name: "GPT-OSS 120B", email: "noreply@openai.com" }

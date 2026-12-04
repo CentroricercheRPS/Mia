@@ -21,3 +21,4 @@ resumeArgs: [--continue]
 notes: >-
   Managed settings in /etc/claude-code (the agent cannot change them): no unmanaged hooks or MCP
   servers, and reading secrets is denied. On first start, log in by copying the URL into the host's browser.
+ownCoAuthor: true

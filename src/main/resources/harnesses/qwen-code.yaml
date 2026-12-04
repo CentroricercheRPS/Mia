@@ -25,3 +25,5 @@ notes: >-
   reading secrets denied. They take precedence over user and project settings for the keys they set, but are
   not a hard lock: real isolation comes from the container. With another OpenAI-compatible provider, add its
   domain to the allowlist.
+models:
+  - { name: "Qwen3-Coder", email: "noreply@alibaba.com" }

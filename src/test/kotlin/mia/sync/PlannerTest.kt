@@ -128,6 +128,21 @@ class PlannerTest {
     }
 
     @Test
+    fun `a model already credited by the harness is not added twice`() {
+        val msg = "Fix\n\nCo-authored-by: gpt-5-codex <NoReply@OpenAI.com>\n"
+        assertEquals(msg, SyncOutPlanner.withCoAuthor(msg, "GPT-5 <noreply@openai.com>"))
+        val two = SyncOutPlanner.withCoAuthor(SyncOutPlanner.withCoAuthor("Fix\n", "Mia (agent) <agent@mia.invalid>"), "GPT-5 <noreply@openai.com>")
+        assertEquals("Fix\n\nCo-Authored-By: Mia (agent) <agent@mia.invalid>\nCo-Authored-By: GPT-5 <noreply@openai.com>\n", two)
+    }
+
+    @Test
+    fun `models are typed as name and company address`() {
+        assertEquals(mia.harness.ModelRef("Kimi K2", "noreply@moonshot.ai"), mia.harness.ModelRef.parse(" Kimi K2 <noreply@moonshot.ai> "))
+        assertEquals(null, mia.harness.ModelRef.parse("GPT-5"))
+        assertEquals(null, mia.harness.ModelRef.parse("GPT-5 <not an address>"))
+        assertEquals(null, mia.harness.ModelRef.parse("x\ny <a@b.com>"), "no line breaks: it ends up in a commit message")
+    }
+    @Test
     fun `manifest from helper output rejects dangerous paths`() {
         val m = ManifestIO.parse("abc\t./src/A.kt\nL:../x\tlink\nzzz\t../outside\nyyy\t/absolute\n")
         assertEquals(mapOf("src/A.kt" to "abc", "link" to "L:../x"), m)

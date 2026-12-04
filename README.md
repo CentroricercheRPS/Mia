@@ -73,7 +73,8 @@ Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sour
    terminal.
 4. When you exit the harness, Mia reopens the **review**:
    - **commits**: accept, with an editable message, or reject or defer. As the author you can keep the agent or use
-     yourself with `Co-Authored-By`;
+     yourself with `Co-Authored-By`. If you declared the model the harness uses (**Harnesses → Model**), every
+     imported commit also gets `Co-Authored-By: <model> <noreply@company>`;
    - uncommitted **files**: apply, discard, defer or, for conflicts, keep both versions (`<file>.agent`). "Executable"
      files (build, CI, IDE, scripts) are highlighted;
    - deletions must be confirmed separately.
@@ -235,6 +236,14 @@ Installing does not involve any project: the installer runs from `~/.mia/install
 limited to the installation domains. **Harnesses → Mirror** sets the company npm/PyPI registry used for installs
 (`harnessMirror` in `config.yaml`; on the first run it is taken from the most recent project that had a mirror).
 
+**Harnesses → Model** declares the model a harness is using. Commits imported from the agent then get
+`Co-Authored-By: <model> <email>` (in `harnessModels` in `config.yaml`), credited to the harness used last in the
+project. Claude Code adds its own line, so it has no model (`ownCoAuthor: true`); a line already crediting the same
+address is not added twice. The list starts from the descriptor's `models` and you can update it from the same
+dialog: **Add a model** (`Name <noreply@company.com>`, also declared), **Remove a model**, and **Back to the built-in
+list**. Your list is kept per harness in `harnessModelLists` in `config.yaml` and survives Mia updates; the declared
+model stays as it is when the list changes.
+
 The built-in YAML descriptors are in `src/main/resources/harnesses/`. To add one, put a file in
 `~/.mia/harnesses/<name>.yaml`:
 
@@ -251,6 +260,8 @@ stateDir: /home/mia/.my-agent
 sessions: [sessions/, history.jsonl]   # per-project data inside stateDir ("/" = directory)
 resumeArgs: [--continue]              # resumes the last conversation (only if it is per project)
 minVersion: "2.0.0"                   # optional: older versions belong to a package it no longer installs
+models:                               # optional: choices for Harnesses → Model (Co-Authored-By)
+  - { name: "My Model 1", email: "noreply@example.com" }
 ```
 
 ## What Mia does NOT cover

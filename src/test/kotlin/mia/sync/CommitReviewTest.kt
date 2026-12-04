@@ -109,6 +109,22 @@ class CommitReviewTest {
     }
 
     @Test
+    fun `the declared model is credited in both author modes`() {
+        for (mode in SyncOut.AuthorMode.entries) {
+            File(tmp, "host").deleteRecursively(); File(tmp, "agent").deleteRecursively()
+            val s = setup()
+            val c1 = s.items.first()
+            val outcomes = LinkedHashMap<String, CommitOutcome>()
+            syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), mode,
+                "Mia (agent) <agent@mia.invalid>", outcomes, ArrayList(), modelIdent = "GPT-5 <noreply@openai.com>")
+            assertEquals(CommitOutcome.Applied, outcomes[c1.info.sha])
+            val body = git(s.host, "log", "-1", "--format=%B", "main")
+            assertTrue(body.contains("Co-Authored-By: GPT-5 <noreply@openai.com>"), "$mode: $body")
+            assertEquals(mode == SyncOut.AuthorMode.MeWithCoAuthor, body.contains("Co-Authored-By: Mia (agent)"), "$mode: $body")
+        }
+    }
+
+    @Test
     fun `commit depending on a rejected one stops without dirtying the repository`() {
         val s = setup()
         val (c1, c2, c3) = s.items

@@ -185,10 +185,19 @@ object SyncOutPlanner {
         return tip
     }
 
-    /** Message with the agent's Co-Authored-By trailer (when the user becomes the author). */
+    /**
+     * Message with a Co-Authored-By trailer for [agentIdent] ("Name <email>"): the agent when the user becomes the
+     * author, the model declared for the harness. Not added if the message already credits that email.
+     */
     fun withCoAuthor(message: String, agentIdent: String): String {
         val trailer = "Co-Authored-By: $agentIdent"
-        if (message.lines().any { it.trim().equals(trailer, ignoreCase = true) }) return message
+        val email = agentIdent.substringAfterLast('<', "").substringBefore('>').trim()
+        val credited = message.lines().any { line ->
+            val l = line.trim()
+            l.equals(trailer, ignoreCase = true) ||
+                (email.isNotEmpty() && l.startsWith("Co-Authored-By:", ignoreCase = true) && l.contains("<$email>", ignoreCase = true))
+        }
+        if (credited) return message
         val body = message.trimEnd()
         val lastPara = body.substringAfterLast("\n\n", body)
         val hasTrailers = lastPara.lines().all { Regex("^[A-Za-z-]+: .+").matches(it) }

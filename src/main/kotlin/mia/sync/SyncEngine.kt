@@ -247,6 +247,8 @@ class SyncOut(private val paths: ProjectPaths) {
         fileDecisions: Map<String, FileDecision>,
         authorMode: AuthorMode,
         progress: Progress,
+        /** "Name <email>" of the model declared for the harness: a Co-Authored-By line on every imported commit. */
+        modelIdent: String? = null,
     ): Result {
         val f = p.folder
         val outcomes = LinkedHashMap<String, CommitOutcome>()
@@ -260,7 +262,7 @@ class SyncOut(private val paths: ProjectPaths) {
             val byBranch = p.commits.groupBy { it.branch }
             for ((branch, items) in byBranch) {
                 progress.step("${f.folder.name}: applying commits on '$branch'")
-                applyBranch(hg, branch, items, commitDecisions, authorMode, f.project.gitAuthorName + " <" + f.project.gitAuthorEmail + ">", outcomes, errors, p.base, notes)
+                applyBranch(hg, branch, items, commitDecisions, authorMode, f.project.gitAuthorName + " <" + f.project.gitAuthorEmail + ">", outcomes, errors, p.base, notes, modelIdent)
             }
         }
         // skipped merges and undecided commits
@@ -327,6 +329,7 @@ class SyncOut(private val paths: ProjectPaths) {
         errors: MutableList<String>,
         base: Manifest = emptyMap(),
         notes: MutableList<String> = ArrayList(),
+        modelIdent: String? = null,
     ) {
         val accepted = items.filter { decisions[it.info.sha] is CommitDecision.Accept }
         items.forEach { c ->
@@ -401,7 +404,8 @@ class SyncOut(private val paths: ProjectPaths) {
                 }
                 // without CHERRY_PICK_HEAD the commit uses the given author (or the user), not the original one
                 g.git("cherry-pick", "--quit")
-                val finalMsg = if (authorMode == AuthorMode.MeWithCoAuthor) SyncOutPlanner.withCoAuthor(msg, agentIdent) else msg
+                val coAuthors = listOfNotNull(agentIdent.takeIf { authorMode == AuthorMode.MeWithCoAuthor }, modelIdent)
+                val finalMsg = coAuthors.fold(msg) { m, who -> SyncOutPlanner.withCoAuthor(m, who) }
                 val args = mutableListOf("commit", "--quiet", "--cleanup=whitespace", "-F", "-")
                 if (authorMode == AuthorMode.KeepAgent) {
                     args += listOf("--author", "${c.info.authorName} <${c.info.authorEmail}>", "--date", c.info.authorDate)

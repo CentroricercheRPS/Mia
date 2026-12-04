@@ -19,3 +19,10 @@ notes: >-
   Metrics and the automatic provider list update are off. Only the data directory (keys, sessions) persists
   between sessions, not ~/.config/crush. No enforced policy is available: a project's .crushrc is shell code
   that Crush runs, and only the container's isolation counts.
+models:
+  - { name: "GPT-5", email: "noreply@openai.com" }
+  - { name: "Claude Sonnet 4.5", email: "noreply@anthropic.com" }
+  - { name: "Gemini 2.5 Pro", email: "noreply@google.com" }
+  - { name: "Grok Code Fast 1", email: "noreply@x.ai" }
+  - { name: "Kimi K2", email: "noreply@moonshot.ai" }
+  - { name: "Qwen3-Coder", email: "noreply@alibaba.com" }

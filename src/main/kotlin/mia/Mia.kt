@@ -349,7 +349,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         progress: Progress,
     ): List<SyncOut.Result> {
         val out = prepared.map { prep ->
-            SyncOut(paths(p)).apply(prep, commitDecisions, fileDecisions[prep.folder.folder.name].orEmpty(), authorMode, progress)
+            SyncOut(paths(p)).apply(prep, commitDecisions, fileDecisions[prep.folder.folder.name].orEmpty(), authorMode, progress, modelCoAuthor(p)?.ident)
         }
         log(p, "sync out: " + out.joinToString { r ->
             "${r.commitOutcomes.values.count { it == mia.sync.CommitOutcome.Applied }} commits applied, ${r.filesApplied} files applied, ${r.filesDeferred} deferred"
@@ -477,6 +477,36 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         requireSupported(harnesses.get(name).descriptor, version)
         if (version !in harnessStore.versionsOf(name)) throw MiaException("$name $version is not installed.")
         store.saveGlobal(global.copy(harnessVersions = global.harnessVersions + (name to version)))
+    }
+
+    /** Declares the model [name] uses (null: none): added as Co-Authored-By to the commits imported from now on. */
+    fun setHarnessModel(name: String, model: mia.harness.ModelRef?) {
+        val d = harnesses.get(name).descriptor
+        if (model != null && d.ownCoAuthor) throw MiaException("${d.title} adds its own Co-Authored-By line: Mia adds none.")
+        if (model != null && !mia.harness.ModelRef.valid(model.name, model.email)) throw MiaException("Invalid model '${model.ident}'.")
+        store.saveGlobal(global.copy(harnessModels = if (model == null) global.harnessModels - name else global.harnessModels + (name to model)))
+    }
+
+    /** Models proposed for [name]: the user's list if edited, otherwise the descriptor's. */
+    fun modelsOf(name: String): List<mia.harness.ModelRef> =
+        global.harnessModelLists[name] ?: harnesses.get(name).descriptor.models
+
+    /** True if the user edited the model list of [name]. */
+    fun modelListEdited(name: String): Boolean = name in global.harnessModelLists
+
+    /** Replaces the model list of [name]; null goes back to the descriptor's. The declared model is not changed. */
+    fun setModelList(name: String, models: List<mia.harness.ModelRef>?) {
+        harnesses.get(name)
+        models?.forEach { if (!mia.harness.ModelRef.valid(it.name, it.email)) throw MiaException("Invalid model '${it.ident}'.") }
+        val lists = if (models == null) global.harnessModelLists - name else global.harnessModelLists + (name to models.distinctBy { it.ident })
+        store.saveGlobal(global.copy(harnessModelLists = lists))
+    }
+
+    /** Co-Authored-By for the commits of [p]: the model declared for the project's last harness, if any. */
+    fun modelCoAuthor(p: Project): mia.harness.ModelRef? {
+        val h = p.harness?.name ?: return null
+        val d = runCatching { harnesses.get(h).descriptor }.getOrNull() ?: return null
+        return if (d.ownCoAuthor) null else global.harnessModels[h]
     }
 
     /** Company mirror (npm/PyPI) used to install harnesses; null for the public registries. */

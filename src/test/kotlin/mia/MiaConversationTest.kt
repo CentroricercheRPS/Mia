@@ -1,6 +1,7 @@
 package mia
 
 import mia.core.MiaHome
+import mia.harness.ModelRef
 import mia.project.FolderBinding
 import mia.project.GlobalConfig
 import mia.project.HarnessRef
@@ -9,6 +10,7 @@ import mia.project.ProjectStore
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -91,5 +93,23 @@ class MiaConversationTest {
         assertEquals(listOf("claude"), mia.harnessCommand(p))
         assertEquals(listOf("claude", "--continue"), mia.harnessCommand(p, resume = true))
         assertEquals(listOf("codex", "resume", "--last"), mia.harnessCommand(p.copy(harness = HarnessRef("codex")), resume = true))
+    }
+
+    @Test
+    fun `the user edits a harness's model list and the declared model credits the project's commits`() {
+        val mia = mia()
+        val builtIn = mia.modelsOf("codex")
+        assertTrue(builtIn.isNotEmpty())
+        val mine = ModelRef("GPT-9", "noreply@openai.com")
+        mia.setModelList("codex", builtIn.drop(1) + mine + mine)
+        assertEquals(builtIn.drop(1) + mine, mia.modelsOf("codex"), "the user's list replaces the descriptor's, without duplicates")
+        assertTrue(mia.modelListEdited("codex"))
+        mia.setHarnessModel("codex", mine)
+        assertEquals(mine, mia.modelCoAuthor(p.copy(harness = HarnessRef("codex"))))
+        mia.setModelList("codex", null)
+        assertEquals(builtIn, mia.modelsOf("codex"))
+        assertEquals(mine, mia.modelCoAuthor(p.copy(harness = HarnessRef("codex"))), "resetting the list keeps the declared model")
+        assertEquals(null, mia.modelCoAuthor(p), "Claude Code credits itself")
+        assertFailsWith<Exception> { mia.setHarnessModel("claude-code", mine) }
     }
 }

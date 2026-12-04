@@ -100,6 +100,10 @@ data class GlobalConfig(
     val harnessMirror: String? = null,
     /** Active version of each harness (name to version), used by every project. */
     val harnessVersions: Map<String, String> = emptyMap(),
+    /** Model each harness is declared to use (Harnesses screen): added as Co-Authored-By to imported commits. */
+    val harnessModels: Map<String, mia.harness.ModelRef> = emptyMap(),
+    /** Model lists edited by the user (Harnesses → Model), replacing those of the descriptors. */
+    val harnessModelLists: Map<String, List<mia.harness.ModelRef>> = emptyMap(),
     val theme: String = "dark",
 )
 

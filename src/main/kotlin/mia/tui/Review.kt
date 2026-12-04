@@ -276,6 +276,7 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
                     "${commits.count { commitDecisions[it.info.sha] == CommitDecision.Reject }} rejected, " +
                     "${commits.count { commitDecisions[it.info.sha] == null || commitDecisions[it.info.sha] == CommitDecision.Defer }} deferred.")
                 appendLine("Author: ${if (authorMode == SyncOut.AuthorMode.KeepAgent) "the agent" else "you, with Co-Authored-By"}")
+                mia.modelCoAuthor(p)?.let { appendLine("Model: Co-Authored-By: ${it.ident} (declared for ${p.harness?.name}, Harnesses screen)") }
             }
             if (rows.isNotEmpty()) {
                 appendLine("Files: ${apply.size} to apply (${deletions.size} deletions), " +

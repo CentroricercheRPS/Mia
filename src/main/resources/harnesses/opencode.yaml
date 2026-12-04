@@ -26,3 +26,12 @@ notes: >-
   among the defaults. Plugins are not installed (registry.npmjs.org and github.com are not reachable while it works).
   No enforced policy is available: the container's isolation is what counts. To continue a conversation, pick it
   from the session list inside opencode.
+models:
+  - { name: "GPT-5", email: "noreply@openai.com" }
+  - { name: "GPT-5-Codex", email: "noreply@openai.com" }
+  - { name: "Claude Sonnet 4.5", email: "noreply@anthropic.com" }
+  - { name: "Gemini 2.5 Pro", email: "noreply@google.com" }
+  - { name: "Grok Code Fast 1", email: "noreply@x.ai" }
+  - { name: "Kimi K2", email: "noreply@moonshot.ai" }
+  - { name: "Qwen3-Coder", email: "noreply@alibaba.com" }
+  - { name: "DeepSeek-V3.1", email: "noreply@deepseek.com" }

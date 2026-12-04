@@ -20,3 +20,6 @@ notes: >-
   the code), or paste a Moonshot platform API key. Exported KIMI_API_KEY or MOONSHOT_API_KEY are not read.
   Telemetry and auto-update are off. No enforced policy is available: its own guard against dangerous commands
   and secret files stays on by default, but the container's isolation is what counts.
+models:
+  - { name: "Kimi K2", email: "noreply@moonshot.ai" }
+  - { name: "Kimi K2 Thinking", email: "noreply@moonshot.ai" }
