@@ -28,6 +28,9 @@ notes: >-
   ~/.gemini/antigravity-cli/settings.json and export GEMINI_API_KEY. Only the latest release can be installed,
   and its self-update cannot write to the read-only harness volume: update from Harnesses on the home screen. The runtime
   domains are a best guess; if something is blocked, run once with the open network and promote what it needs.
+  Do not use auto mode or --sandbox: both turn on agy's terminal sandbox (nsjail), which cannot create namespaces
+  inside the container, so every command fails with "fork/exec ...: operation not permitted". The container already
+  isolates the agent; keep "enableTerminalSandbox": false in ~/.gemini/antigravity-cli/settings.json.
 models:
   - { name: "Gemini 3 Pro", email: "noreply@google.com" }
   - { name: "Gemini 2.5 Pro", email: "noreply@google.com" }
