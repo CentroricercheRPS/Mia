@@ -77,6 +77,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         if (!dir.isDirectory) throw MiaException("The folder ${f.host} does not exist.")
         if (f.git == mia.project.GitMode.In && !File(dir, ".git").exists()) warn += "${f.host} is not a git repository: the agent's commits cannot come back as commits."
         if (File(dir, ".env").exists()) warn += "${f.host} contains .env: it is excluded from sync, but check there are no other secrets."
+        if (Os.isWsl && Os.onWindowsDrive(f.host)) warn += windowsDriveWarning(f.host)
         return warn
     }
 
@@ -573,7 +574,8 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     fun doctor(): List<DoctorItem> {
         val out = ArrayList<DoctorItem>()
         val (ok, ver) = Docker.available()
-        out += DoctorItem(ok, if (ok) "Docker reachable (server $ver)" else "Docker not reachable: $ver")
+        out += DoctorItem(ok, if (ok) "Docker reachable (server $ver)" else "Docker not reachable: $ver" + if (Os.isWsl) wslDockerHint(File("/run/systemd/system").isDirectory) else "")
+        if (Os.isWsl) out += wslItems(ok)
         val cv = Docker.composeVersion()
         out += DoctorItem(cv != null, if (cv != null) "docker compose $cv (${Docker.exe})" else "docker compose not available with ${Docker.exe}: install Docker Desktop or Compose v2, or point MIA_DOCKER at a suitable client")
         if (ok) {
@@ -590,6 +592,27 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         out += DoctorItem(git?.ok == true, if (git?.ok == true) git.out.trim() else "git not found: it is needed to bring back the agent's commits")
         out += vscodeSettings()
         return out
+    }
+
+    /** WSL ("text" mode on Windows): WSL version, where Docker comes from, projects kept on Windows drives. */
+    private fun wslItems(dockerOk: Boolean): List<DoctorItem> {
+        val items = ArrayList<DoctorItem>()
+        if (Os.isWsl1) {
+            items += DoctorItem(false, "WSL 1: Docker Engine needs WSL 2. From Windows: wsl --set-version ${Os.wslDistro ?: "<distro>"} 2")
+            return items
+        }
+        items += DoctorItem(true, "WSL 2" + (Os.wslDistro?.let { " (distro $it)" } ?: ""))
+        if (dockerOk) {
+            val os = runCatching { Proc.run(listOf(Docker.exe, "info", "--format", "{{.OperatingSystem}}"), timeoutSec = 30).out.trim() }.getOrDefault("")
+            if (os.contains("Docker Desktop", ignoreCase = true)) {
+                items += DoctorItem(null, "Docker comes from Docker Desktop's WSL integration. It works; Docker Engine installed in the distro does the same without Docker Desktop")
+            }
+        }
+        for (p in store.list()) {
+            val onWin = p.folders.filter { Os.onWindowsDrive(it.host) }
+            if (onWin.isNotEmpty()) items += DoctorItem(null, "${p.name}: " + onWin.joinToString { it.host } + " on a Windows drive: syncs are slow; move the repository into the distro (e.g. ~/src)")
+        }
+        return items
     }
 
     private fun vscodeSettings(): List<DoctorItem> {
@@ -611,3 +634,14 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         f.appendText(LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) + " " + message + "\n")
     }
 }
+
+/** A project folder on a Windows drive seen from WSL (/mnt/c/...). */
+internal fun windowsDriveWarning(host: String): String =
+    "$host is on a Windows drive: every sync reads its files through WSL's 9P bridge, which is slow with many files, " +
+        "and file modes and line endings follow Windows. Keep the repository in the distro (e.g. ~/src/app) and open it " +
+        "from Windows as \\\\wsl.localhost\\<distro>\\home\\<you>\\src\\app, or with VS Code's WSL extension."
+
+/** How to start Docker Engine inside WSL, with or without systemd. */
+internal fun wslDockerHint(systemd: Boolean): String =
+    if (systemd) ". In WSL: sudo systemctl enable --now docker (and add yourself to the docker group: sudo usermod -aG docker \$USER, then reopen the shell)"
+    else ". In WSL without systemd: sudo service docker start, or enable systemd (\"[boot]\" with \"systemd=true\" in /etc/wsl.conf, then wsl --shutdown from Windows)"

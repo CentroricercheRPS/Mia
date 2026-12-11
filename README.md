@@ -23,7 +23,8 @@ switch it without rebuilding the image. For each project you choose the network 
 
 ## Requirements
 
-- Docker Desktop (Windows/macOS) or Docker Engine with **Compose v2** (Linux).
+- Docker Desktop (Windows/macOS) or Docker Engine with **Compose v2** (Linux, and on Windows inside WSL 2: see
+  [Windows](#windows)).
   If the PATH contains an old docker client without `docker compose`, Mia uses the Docker Desktop one;
   alternatively set `MIA_DOCKER` to the path of the executable.
 - git on the host (to bring back the agent's commits).
@@ -55,6 +56,64 @@ Alternatively, with a local copy of the Billionaire sources: `./gradlew installD
 Or let `./mia.sh` do both (Linux, macOS, Git Bash): it builds only when the sources changed since the last build
 (`--rebuild` forces it), picks a JDK 21+ (`JAVA_HOME`, the `java` on the PATH, or the newest in `~/.jdks` or
 `/usr/lib/jvm`) and passes its arguments to Mia, e.g. `./mia.sh status demo`.
+
+## Windows
+
+Mia on Windows has two modes:
+
+- **Text mode**: Mia, the harnesses and the containers run inside **WSL 2**, with Docker Engine installed in the
+  distro. Docker Desktop is not needed. Described below.
+- **Desktop mode**, planned: the agent works as a separate, non-admin Windows user, graphical apps included.
+
+### Text mode (WSL 2)
+
+1. **WSL 2 with a distro.** Once, from an elevated PowerShell:
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+   `wsl -l -v` must show version 2.
+2. **systemd.** Recent Ubuntu images have it already. Otherwise, in the distro, put this in `/etc/wsl.conf`:
+   ```ini
+   [boot]
+   systemd=true
+   ```
+   Then run `wsl --shutdown` from Windows.
+3. **Docker Engine** with the Compose plugin, following the
+   [Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/) (`docker-ce`, `docker-compose-plugin`).
+   Then:
+   ```bash
+   sudo systemctl enable --now docker
+   ```
+   ```bash
+   sudo usermod -aG docker $USER
+   ```
+   Reopen the shell after `usermod`. Being in the `docker` group is equivalent to root in the distro. Rootless Docker
+   avoids that, and Diagnostics recognizes it.
+4. **JDK 21+ and git** in the distro, for example `sudo apt install openjdk-21-jdk git`. Then build Mia as described
+   above. `~/.gradle/gradle.properties` is the distro's own, not the Windows one.
+5. **Repositories inside the distro**, for example `~/src/app`, **not** under `/mnt/c/...`. Mia reads every file of
+   the project folders at each sync. Through WSL's bridge to the Windows drives that is slow, and file modes and line
+   endings follow Windows; Mia warns when you add such a folder. From Windows, open the repositories as
+   `\\wsl.localhost\Ubuntu\home\<you>\src\app`, or with VS Code's WSL extension.
+6. **Run Mia** in a Windows Terminal tab of the distro.
+
+Limit the memory of the WSL VM, which all containers share, in `%UserProfile%\.wslconfig`. Each project's own limits
+still apply inside it.
+
+```ini
+[wsl2]
+memory=12GB
+processors=8
+```
+
+Diagnostics checks the WSL setup:
+
+- the WSL version (WSL 1 cannot run Docker Engine);
+- how to start Docker if it is not reachable;
+- whether Docker comes from Docker Desktop's WSL integration (that works too);
+- projects whose folders are on a Windows drive.
+
+The agent's containers do not see the Windows drives: the sync helper mounts only the project folders.
 
 ## Usage
 

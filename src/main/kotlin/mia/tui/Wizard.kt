@@ -26,6 +26,7 @@ import dev.billionaire.widgets.TextArea
 import dev.billionaire.widgets.TextField
 import dev.billionaire.widgets.Widget
 import mia.core.MiaException
+import mia.core.Os
 import mia.core.Names
 import mia.harness.Domains
 import mia.project.FolderBinding
@@ -86,7 +87,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
                 }
                 row(spacing = 1) {
                     label("Host folder    ")
-                    fHost = pathField(PathMode.Directory, placeholder = "C:\\projects\\app   (Browse… or Ctrl+O)") {
+                    fHost = pathField(PathMode.Directory, placeholder = (if (Os.isWindows) "C:\\projects\\app" else System.getProperty("user.home") + "/src/app") + "   (Browse… or Ctrl+O)") {
                         width = Dim.Fill()
                         dialogTitle = "Host folder to import"
                         onPicked = { picked(it.toFile()) }

@@ -32,6 +32,22 @@ object Os {
         }.getOrNull()
     }
 
+    /** Kernel release: in WSL it names Microsoft (e.g. 5.15.153.1-microsoft-standard-WSL2). */
+    private val osRelease: String by lazy {
+        if (isWindows) "" else runCatching { File("/proc/sys/kernel/osrelease").readText().trim() }.getOrDefault("")
+    }
+
+    /** Running inside WSL (Windows Subsystem for Linux), the "text" mode of Mia on Windows. */
+    val isWsl: Boolean by lazy { !isWindows && (System.getenv("WSL_DISTRO_NAME") != null || osRelease.contains("microsoft", ignoreCase = true)) }
+
+    /** WSL 1 has no Linux kernel of its own and cannot run Docker Engine. */
+    val isWsl1: Boolean by lazy { isWsl && !osRelease.contains("WSL2", ignoreCase = true) && osRelease.contains("Microsoft") }
+
+    val wslDistro: String? get() = System.getenv("WSL_DISTRO_NAME")
+
+    /** A Windows drive as WSL mounts it (/mnt/c/...): reached through the 9P bridge, slow for many files. */
+    fun onWindowsDrive(path: String): Boolean = Regex("^/mnt/[a-zA-Z](/|$)").containsMatchIn(path)
+
     /** Host path in the format accepted by `docker -v` (on Windows C:\x\y works as is). */
     fun dockerPath(f: File): String = f.absoluteFile.normalize().path
 }

@@ -112,4 +112,14 @@ class MiaConversationTest {
         assertEquals(null, mia.modelCoAuthor(p), "Claude Code credits itself")
         assertFailsWith<Exception> { mia.setHarnessModel("claude-code", mine) }
     }
+
+    @Test
+    fun `in WSL, folders on Windows drives are recognized and explained`() {
+        for (p in listOf("/mnt/c", "/mnt/c/", "/mnt/d/src/app", "/mnt/C/x")) assertTrue(mia.core.Os.onWindowsDrive(p), p)
+        for (p in listOf("/home/u/src/app", "/mnt", "/mnt/wsl/x", "/mnt/cdrom", "/srv/mnt/c")) assertFalse(mia.core.Os.onWindowsDrive(p), p)
+        val w = windowsDriveWarning("/mnt/c/src/app")
+        assertTrue("9P" in w && "\\\\wsl.localhost\\" in w, w)
+        assertTrue("systemctl enable --now docker" in wslDockerHint(true))
+        assertTrue("systemd=true" in wslDockerHint(false) && "service docker start" in wslDockerHint(false))
+    }
 }
