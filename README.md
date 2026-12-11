@@ -63,7 +63,10 @@ Mia on Windows has two modes:
 
 - **Text mode**: Mia, the harnesses and the containers run inside **WSL 2**, with Docker Engine installed in the
   distro. Docker Desktop is not needed. Described below.
-- **Desktop mode**, planned: the agent works as a separate, non-admin Windows user, graphical apps included.
+- **Desktop mode**: Mia runs on Windows itself and the agent works as a separate, non-admin Windows user, in its own
+  session, graphical apps included (Claude for Windows, Visual Studio, the app being built). Described below.
+
+The mode is chosen per project in the wizard. Text-mode projects need Mia in WSL; desktop projects need Mia on Windows.
 
 ### Text mode (WSL 2)
 
@@ -114,6 +117,62 @@ Diagnostics checks the WSL setup:
 - projects whose folders are on a Windows drive.
 
 The agent's containers do not see the Windows drives: the sync helper mounts only the project folders.
+
+### Desktop mode (separate Windows user)
+
+The agent's tools run as a local Windows user, `mia-agent` by default, in that user's own session. Each project
+folder is copied into `C:\mia-agent\<project>\<folder>`; you switch user, work there with any tool, switch back, and
+review the changes in Mia as in text mode.
+
+**Setup, once:**
+
+1. **The user.** Creating a local user needs an administrator. Diagnostics → **Agent user** → *Script to create
+   mia-agent* writes `mia-desktop-setup.ps1`. An administrator runs it once in an elevated PowerShell. It creates a
+   standard local account, with no admin rights and no domain credentials.
+2. **Its profile.** Log in once as `mia-agent` (Switch user), so Windows creates its profile. Install there the tools
+   the agent needs (Claude for Windows, an IDE, SDKs) and log in to them as that user.
+3. **Its password in Mia.** Diagnostics → **Agent user** → *Save the password*. Mia stores it encrypted with DPAPI, so
+   only your Windows account can read it. Mia uses it to run its helper as `mia-agent`.
+4. **The project.** In the wizard, choose *Separate Windows user*.
+
+**How a session goes:**
+
+1. Mia checks what `mia-agent` can reach. A session does not start if it can read your profile, Mia's data or the
+   project's host folders.
+2. Mia copies the host folders into the agent's folders, as in text mode: excludes and `.gitignore` apply, and `.git`
+   arrives without credentials.
+3. Switch user (Ctrl+Alt+Del or Win+L → Switch user) to `mia-agent` and work in its folders. Your session stays open
+   and locked, and the agent's session cannot see your windows, keystrokes or clipboard.
+4. Switch back and open **Review the changes**. Nothing reaches your folders without it.
+
+**What protects you.** Mia never reads, writes or runs git in the agent's folders itself. Everything there goes through
+a small helper that runs **as `mia-agent`**. A link, a junction or a git setting planted by the agent therefore only
+ever acts with the agent's rights. The root `C:\mia-agent` belongs to you, and `mia-agent` can only read it, so it
+cannot change the helper. Each project folder in it is writable by `mia-agent`.
+
+**What it does not protect:**
+
+- **The network.** `mia-agent` reaches Internet and any intranet service that does not ask for credentials, with no
+  proxy and no log.
+- **`localhost`.** It is shared between the two sessions. A web server the agent starts is reachable from your
+  session, and the agent could take a port one of your programs uses. Open the agent's pages with a browser started as
+  `mia-agent`, not with your own: in your browser its JavaScript would run with your intranet sign-ins.
+- **Folders every user can open.** By default, folders created directly under `C:\` give *Authenticated Users* modify
+  rights. If the project's host folders are there, `mia-agent` can read and change them directly, and Mia refuses to
+  start the session. Keep the repositories in your profile, or remove that access:
+  ```powershell
+  icacls "C:\path\to\repo" /inheritance:d /remove:g *S-1-5-11 *S-1-5-32-545
+  ```
+  Diagnostics also lists folders on the PATH that every user can write: the agent could leave programs there that you
+  would then run.
+
+**Requirements:**
+
+- the *Secondary Logon* service (`seclogon`), which starts processes as another user;
+- Git for Windows installed for all users, in Program Files;
+- PowerShell 5.1, which ships with Windows.
+
+Diagnostics checks the service, the password, and what `mia-agent` can read and write.
 
 ## Usage
 

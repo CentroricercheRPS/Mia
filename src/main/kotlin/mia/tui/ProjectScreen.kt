@@ -21,6 +21,7 @@ import mia.harness.Domains
 import mia.network.DomainStat
 import mia.network.ProxyLog
 import mia.project.GitMode
+import mia.project.Isolation
 import mia.project.NetworkMode
 import mia.project.Project
 import java.io.File
@@ -47,7 +48,7 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
                 }
                 label("Stacks: " + mia.generator.effectiveStacks(p).joinToString { "${it.first.title} ${it.second}" }.ifEmpty { "none" }, LabelStyle.Muted) { wrap = true }
             }
-            tab("Network", spacing = 1, padding = PAD) {
+            if (p.isolation != Isolation.WindowsUser) tab("Network", spacing = 1, padding = PAD) {
                 netRadio = radioGroup(listOf("Allowlist", "Open with logging"), if (p.network.mode == NetworkMode.OpenLogged) 1 else 0) { i ->
                     val mode = if (i == 1) NetworkMode.OpenLogged else NetworkMode.Allowlist
                     if (mode != p.network.mode) changeMode(mode)
@@ -84,6 +85,10 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     private fun refreshState() {
+        if (desktop) {
+            stateLabel.text = "Isolation: separate Windows user (${mia.desktop.config.user})   ·   network: not filtered"
+            return
+        }
         ui.background({ mia.isRunning(p) }, onError = { stateLabel.text = "Status: Docker not reachable" }) { running ->
             val h = p.harness?.let { "${it.name} (last used)" } ?: "chosen at start"
             stateLabel.text = "Status: ${if (running) "● containers running" else "○ stopped"}   ·   network: ${p.network.mode.label}   ·   harness: $h"
@@ -133,7 +138,12 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
 
     // ------------------------------------------------------------------ containers
 
+    private val desktop: Boolean get() = p.isolation == Isolation.WindowsUser
+
     private fun shell() {
+        if (desktop) {
+            return ui.alert("Shell", "This project uses a separate Windows user: switch user to ${mia.desktop.config.user} and open ${p.folders.joinToString { mia.desktop.agentDir(p, it) }}.")
+        }
         ui.background({ mia.isRunning(p) }) { running ->
             if (!running) ui.alert("Shell", "The containers are not running: start a session.")
             else ui.quit(Exit.Interactive(p, listOf("bash"), Route.ProjectDetail(p.name)))
@@ -141,12 +151,13 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
     }
 
     private fun verify() {
-        ui.background({ pr -> pr.step("Verifying…"); mia.verify(p) }) { r ->
+        ui.background({ pr -> pr.step("Verifying…"); if (desktop) mia.verifyDesktop(p) else mia.verify(p) }) { r ->
             ui.showText("Sandbox check · ${r.ok} OK, ${r.warn} warnings, ${r.fail} failures", r.checks.joinToString("\n") { "%-6s %s".format(it.level, it.message) })
         }
     }
 
     private fun stop() {
+        if (desktop) return ui.message("Nothing to stop: the agent works in its own Windows session.")
         if (blockedByOtherSession(p.name, "Stop")) return
         ui.confirm("Stop", "Stop the containers of ${p.name}? The agent's working copies stay in the volumes.", yes = "Stop") { ok ->
             if (ok) ui.background({ pr -> mia.down(p, pr) }) { refreshState(); ui.message("Containers stopped.") }

@@ -87,7 +87,7 @@ class SyncIn(private val paths: ProjectPaths) {
             return notes
         }
         progress.step("${f.folder.name}: updating branches from the host")
-        val r = f.agentGit("fetch", "--no-tags", "--no-write-fetch-head", "--force", "--prune", "/host", "+refs/heads/*:refs/remotes/mia-host/*", write = true, withHost = true)
+        val r = f.fetchHostBranches()
         if (!r.ok) throw MiaException("Updating the branches in the agent failed: ${r.err.trim().take(800)}")
         val hostRefs = f.agentRefs("refs/remotes/mia-host/")
         val agentRefs = f.agentRefs("refs/heads/")

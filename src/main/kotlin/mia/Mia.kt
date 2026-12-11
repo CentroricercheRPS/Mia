@@ -27,6 +27,11 @@ import mia.project.ProjectStore
 import mia.project.ProjectPaths
 import mia.stack.StackRegistry
 import mia.sync.AgentFolder
+import mia.sync.DockerAgentFolder
+import mia.desktop.DesktopAgentFolder
+import mia.desktop.DesktopSetup
+import mia.project.DesktopConfig
+import mia.project.Isolation
 import mia.sync.CommitDecision
 import mia.sync.FileDecision
 import mia.sync.InConflictChoice
@@ -83,9 +88,17 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     fun detectStacks(folders: List<FolderBinding>) = StackRegistry.detect(folders.map { File(it.host) }.filter { it.isDirectory })
 
-    fun isRunning(p: Project): Boolean = runCatching { compose(p).isRunning() }.getOrDefault(false)
+    fun isRunning(p: Project): Boolean = p.isolation == Isolation.Container && runCatching { compose(p).isRunning() }.getOrDefault(false)
 
     fun deleteProject(p: Project, removeVolumes: Boolean) {
+        if (p.isolation == Isolation.WindowsUser) {
+            if (removeVolumes) {
+                desktopFolders(p).forEach { it.removeAgentCopy() }
+                desktop.removeProjectDir(p)
+            }
+            store.delete(p.name)
+            return
+        }
         runCatching { compose(p).down() }
         if (removeVolumes) {
             p.folders.forEach { Docker.removeVolume(Volumes.folder(p.name, it.name)) }
@@ -223,7 +236,82 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     private fun folders(p: Project): List<AgentFolder> {
         val stackEx = generator.effectiveStacks(p).flatMap { it.first.excludes }
-        return p.folders.map { AgentFolder(p, it, helper, paths(p).work(it.name), stackEx) }
+        if (p.isolation == Isolation.WindowsUser) return desktopFolders(p, stackEx)
+        return p.folders.map { DockerAgentFolder(p, it, helper, paths(p).work(it.name), stackEx) }
+    }
+
+    // ------------------------------------------------------------------ Windows desktop mode
+
+    /** The agent's Windows user, its password and the root of the agent's copies. */
+    val desktop: DesktopSetup get() = DesktopSetup(home, global.desktop)
+
+    private fun desktopFolders(p: Project, stackEx: List<String> = generator.effectiveStacks(p).flatMap { it.first.excludes }): List<DesktopAgentFolder> {
+        if (!Os.isWindows) throw MiaException("Project ${p.name} uses a separate Windows user: it only runs on Windows.")
+        val d = desktop
+        val agent = d.runner()
+        val host = d.hostRunner()
+        return p.folders.map { DesktopAgentFolder(p, it, agent, host, d.agentDir(p, it), paths(p).work(it.name), stackEx) { d.prepareProject(p) } }
+    }
+
+    fun setDesktop(cfg: DesktopConfig) {
+        store.saveGlobal(global.copy(desktop = cfg))
+    }
+
+    /**
+     * Checks a desktop project before a session, running as the agent: it must not read the user's profile, Mia's
+     * data or the project's host folders, and must be able to write its own folder.
+     */
+    fun verifyDesktop(p: Project): VerifyResult {
+        val d = desktop
+        val checks = ArrayList<Check>()
+        fun check(ok: Boolean, good: String, bad: String, warnOnly: Boolean = false) {
+            checks += Check(if (ok) "OK" else if (warnOnly) "WARN" else "FAIL", if (ok) good else bad)
+        }
+        d.prepareProject(p)
+        val home = System.getProperty("user.home")
+        val hostFolders = p.folders.map { it.host }
+        val probe = runCatching { d.probe(listOf(home, this.home.root.path) + hostFolders) }.getOrElse { e ->
+            checks += Check("FAIL", "Cannot run as ${d.config.user}: ${e.message}")
+            return VerifyResult(checks, 0, 0, 1, "")
+        }
+        val expected = d.agentAccount.substringAfter('\\')
+        check(probe.user?.substringAfter('\\').equals(expected, ignoreCase = true), "The helper runs as ${probe.user}", "The helper runs as ${probe.user}, not as ${d.agentAccount}")
+        check(!probe.rootWritable, "${d.config.user} cannot change ${d.root} (Mia's helper is safe)", "${d.config.user} can write ${d.root}: fix its permissions or remove it and let Mia recreate it")
+        check(home !in probe.readable, "${d.config.user} cannot read your profile", "${d.config.user} can read your profile $home")
+        check(this.home.root.path !in probe.readable, "${d.config.user} cannot read Mia's data", "${d.config.user} can read ${this.home.root}")
+        for (h in hostFolders) {
+            check(h !in probe.readable, "${d.config.user} cannot read $h", "${d.config.user} can read the host folder $h: remove the access of Users/Authenticated Users, e.g. icacls \"$h\" /inheritance:d /remove:g *S-1-5-11 *S-1-5-32-545")
+        }
+        val own = runCatching { d.runner().run("probe", d.projectDir(p).path).text.lineSequence().any { it.startsWith("writable\t") } }.getOrDefault(false)
+        check(own, "${d.config.user} can write ${d.projectDir(p)}", "${d.config.user} cannot write ${d.projectDir(p)}")
+        d.pathWritableByAll().forEach { checks += Check("WARN", "$it is on the PATH and every user can write it: the agent could leave programs there that you then run") }
+        return VerifyResult(checks, checks.count { it.level == "OK" }, checks.count { it.level == "WARN" }, checks.count { it.level == "FAIL" }, "")
+    }
+
+    private fun desktopDoctor(): List<DoctorItem> {
+        val d = desktop
+        val out = ArrayList<DoctorItem>()
+        // nothing to report while desktop mode is not in use
+        if (!d.hasPassword && store.list().none { it.isolation == Isolation.WindowsUser }) return out
+        val seclogon = d.secondaryLogonRunning()
+        out += DoctorItem(seclogon, when (seclogon) {
+            true -> "Secondary Logon service running (needed to run the helper as ${d.config.user})"
+            false -> "Secondary Logon service (seclogon) not running: desktop mode cannot run the helper as ${d.config.user}"
+            null -> "Cannot check the Secondary Logon service"
+        })
+        if (!d.hasPassword) {
+            out += DoctorItem(null, "Desktop mode: the password of ${d.config.user} is not saved (Agent user on the Diagnostics screen)")
+            return out
+        }
+        val probe = runCatching { d.probe(listOf(System.getProperty("user.home"), home.root.path)) }
+        probe.onFailure { out += DoctorItem(false, "Desktop mode: cannot run as ${d.config.user}: ${it.message}") }
+        probe.onSuccess { r ->
+            out += DoctorItem(true, "Desktop mode: the helper runs as ${r.user}")
+            out += DoctorItem(r.readable.isEmpty(), if (r.readable.isEmpty()) "${d.config.user} cannot read your profile or Mia's data" else "${d.config.user} can read: ${r.readable.joinToString()}")
+            out += DoctorItem(!r.rootWritable, if (r.rootWritable) "${d.config.user} can write ${d.root}" else "${d.config.user} cannot change ${d.root}")
+        }
+        d.pathWritableByAll().forEach { out += DoctorItem(null, "$it is on the PATH and every user can write it") }
+        return out
     }
 
     fun prepareSyncIn(p: Project, progress: Progress): List<PreparedSyncIn> {
@@ -359,6 +447,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     fun down(p: Project, progress: Progress = Progress {}) {
+        if (p.isolation == Isolation.WindowsUser) return
         compose(p).down { progress.step(it) }
     }
 
@@ -590,6 +679,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         }
         val git = runCatching { Proc.run(listOf("git", "--version")) }.getOrNull()
         out += DoctorItem(git?.ok == true, if (git?.ok == true) git.out.trim() else "git not found: it is needed to bring back the agent's commits")
+        if (Os.isWindows) out += desktopDoctor()
         out += vscodeSettings()
         return out
     }

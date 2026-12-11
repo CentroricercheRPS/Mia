@@ -15,6 +15,7 @@ import dev.billionaire.widgets.ListView
 import dev.billionaire.widgets.TextArea
 import dev.billionaire.widgets.Widget
 import mia.Mia
+import mia.project.Isolation
 import mia.project.Project
 import mia.sync.FileState
 import mia.sync.InConflictChoice
@@ -39,7 +40,11 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
 
     private fun content(): Widget = column(spacing = 1, padding = PAD) {
         p = mia.store.load(name)
-        header("Start session: ${p.name}", "1. the host folders are copied into the agent volumes  2. containers are built and started  3. the sandbox is verified  4. harness")
+        if (p.isolation == Isolation.WindowsUser) {
+            header("Start session: ${p.name}", "1. what ${mia.desktop.config.user} can reach is checked  2. the host folders are copied into its folders  3. you work as ${mia.desktop.config.user} in its own Windows session")
+        } else {
+            header("Start session: ${p.name}", "1. the host folders are copied into the agent volumes  2. containers are built and started  3. the sandbox is verified  4. harness")
+        }
         stepLabel = label("Preparing…", LabelStyle.Accent)
         log = logArea("Progress")
         actions = column(spacing = 1) { row { button("&Cancel") { ui.back() } } }
@@ -47,7 +52,48 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
 
     override fun onShow() {
         if (locked) return
-        chooseHarness()
+        if (desktop) checkDesktop() else chooseHarness()
+    }
+
+    private val desktop: Boolean get() = p.isolation == Isolation.WindowsUser
+
+    /**
+     * Desktop mode: no harness and no containers. First the agent's user is checked (it must not reach the user's
+     * files), then the folders are copied into the agent's copies and the user switches to the agent's session.
+     */
+    private fun checkDesktop() {
+        stepLabel.text = "Checking what ${mia.desktop.config.user} can reach…"
+        ui.background({ mia.verifyDesktop(p) }, onError = ::failed) { v ->
+            logChecks(v)
+            if (v.passed) return@background startSync()
+            stepLabel.text = "The check found ${v.fail} failures: ${mia.desktop.config.user} may reach files it should not."
+            stepLabel.variant = LabelStyle.Error
+            setActions {
+                button("&Back", ButtonVariant.Primary) { ui.back() }
+                button("Continue &anyway") { startSync() }
+            }
+        }
+    }
+
+    private fun logChecks(v: Mia.VerifyResult) {
+        log.appendLine("")
+        log.appendLine("Check: ${v.ok} OK, ${v.warn} warnings, ${v.fail} failures")
+        v.checks.forEach { log.appendLine("  %-6s %s".format(it.level, it.message)) }
+    }
+
+    /** Desktop mode: the copies are ready; the agent works in its own Windows session. */
+    private fun desktopReady() {
+        val d = mia.desktop
+        val dirs = p.folders.map { d.agentDir(p, it) }
+        log.appendLine("")
+        dirs.forEach { log.appendLine("Agent's copy: $it") }
+        stepLabel.text = "Ready. Switch user to ${d.config.user} (Ctrl+Alt+Del or Win+L → Switch user), open ${dirs.firstOrNull().orEmpty()} " +
+            "and work there with the tools you like. Come back to this session for the review: nothing reaches your folders without it."
+        stepLabel.variant = LabelStyle.Success
+        setActions {
+            button("&Review the changes", ButtonVariant.Primary) { ui.replace(ReviewScreen(ui, p.name)) }
+            button("&Back") { ui.backTo { it is ProjectScreen } }
+        }
     }
 
     /** The harness is chosen for each session; the last one used comes first. */
@@ -253,14 +299,12 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
             val results = mia.applySyncIn(p, prepared, choices, pr)
             results.flatMap { it.branchNotes }.forEach { pr.step(it) }
             SessionMarker.mark(mia, p)
-            mia.up(p, pr)
-        }, onProgress = ::progress, onError = ::failed) { verify -> showVerify(verify) }
+            if (desktop) null else mia.up(p, pr)
+        }, onProgress = ::progress, onError = ::failed) { verify -> if (verify == null) desktopReady() else showVerify(verify) }
     }
 
     private fun showVerify(v: Mia.VerifyResult) {
-        log.appendLine("")
-        log.appendLine("Sandbox check: ${v.ok} OK, ${v.warn} warnings, ${v.fail} failures")
-        v.checks.forEach { log.appendLine("  %-6s %s".format(it.level, it.message)) }
+        logChecks(v)
         val cmd = runCatching { mia.harnessCommand(p, resume) }
         val hName = p.harness?.name
         if (v.passed) {

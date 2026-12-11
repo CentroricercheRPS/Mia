@@ -176,20 +176,20 @@ class Ui(val app: App, val mia: Mia) {
         app.showDialog(d)
     }
 
-    fun prompt(title: String, label: String, initial: String = "", placeholder: String = "", onOk: (String) -> Unit) {
+    fun prompt(title: String, label: String, initial: String = "", placeholder: String = "", password: Boolean = false, onOk: (String) -> Unit) {
         var ok = false
         lateinit var field: dev.billionaire.widgets.TextField
         val d = dialog(title) {
             width = Dim.Fixed(dialogWidth())
             label(label) { wrap = true }
-            field = textField(initial, placeholder) { onSubmit = { ok = true; this@dialog.close() } }
+            field = textField(initial, placeholder) { this.password = password; onSubmit = { ok = true; this@dialog.close() } }
             row(spacing = 2) {
                 mainAlign = Align.End
                 button("Cancel") { this@dialog.close() }
                 button("OK", ButtonVariant.Primary) { ok = true; this@dialog.close() }
             }
         }
-        d.onClose = { if (ok) onOk(field.text.trim()) }
+        d.onClose = { if (ok) onOk(if (password) field.text else field.text.trim()) }
         app.showDialog(d)
         app.focus(field)
     }

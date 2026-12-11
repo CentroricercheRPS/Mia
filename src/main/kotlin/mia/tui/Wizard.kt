@@ -35,6 +35,7 @@ import mia.project.HarnessRef
 import mia.project.Mirror
 import mia.project.NetworkConfig
 import mia.project.NetworkMode
+import mia.project.Isolation
 import mia.project.Project
 import mia.project.ProjectStore
 import mia.project.Resources
@@ -56,6 +57,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
     private lateinit var fExclude: TextArea
     private lateinit var fGitignore: CheckBox
     private val stackChecks = LinkedHashMap<String, Pair<CheckBox, TextField>>()
+    private var isoRadio: RadioGroup? = null
     private lateinit var harnessRadio: RadioGroup
     private lateinit var harnessNotes: Label
     private lateinit var netRadio: RadioGroup
@@ -77,6 +79,21 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
                 label("Project name (lowercase letters, digits and hyphens). It becomes the name of the containers and volumes.") { wrap = true }
                 name = textField(existing?.name ?: "", "e.g. billing") { enabled = existing == null }
                 label("The project folder is ${mia.home.projectsDir}${File.separator}<name>: it holds the configuration, sync state and logs.", LabelStyle.Muted) { wrap = true }
+                if (Os.isWindows) {
+                    label("How the agent is isolated from you:")
+                    isoRadio = radioGroup(
+                        listOf(
+                            "Container (Docker): network through Mia's proxy, harness in a terminal",
+                            "Separate Windows user: graphical apps too, the agent cannot touch your files; network NOT filtered",
+                        ),
+                        if (existing?.isolation == Isolation.WindowsUser) 1 else 0,
+                    )
+                    label(
+                        "With a separate Windows user you work as ${mia.desktop.config.user} in its own session (Switch user), on copies of your folders; " +
+                            "changes come back only through the review. Harness, Network and Resources do not apply. Set up the user under Diagnostics → Agent user.",
+                        LabelStyle.Muted,
+                    ) { wrap = true }
+                }
             }
             tab("2 Folders", spacing = 1, padding = PAD) {
                 label("Host folders to import. At the start of a session they are copied into the agent with rsync; at the end, changes come back only after you confirm them.", LabelStyle.Muted) { wrap = true }
@@ -251,6 +268,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
             network = NetworkConfig(if (netRadio.selected == 1) NetworkMode.OpenLogged else NetworkMode.Allowlist, domains),
             resources = base.resources.copy(cpus = cpu.value.toInt(), memoryGb = mem.value.toInt()),
             mirror = Mirror(mirror.text.trim().ifEmpty { null }),
+            isolation = isoRadio?.let { if (it.selected == 1) Isolation.WindowsUser else Isolation.Container } ?: base.isolation,
         )
     }
 
@@ -259,9 +277,15 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
         ProjectStore.validate(p)
         buildString {
             appendLine("Project    ${p.name}")
+            appendLine("Isolation  ${p.isolation.label}")
             appendLine("Folders    ${if (p.folders.isEmpty()) "none (add at least one)" else ""}")
             p.folders.forEach { appendLine("           ${it.host}  →  ${it.agent}") }
             appendLine("Stacks     ${mia.generator.effectiveStacks(p).joinToString { "${it.first.name} ${it.second}" }.ifEmpty { "none" }}")
+            if (p.isolation == Isolation.WindowsUser) {
+                appendLine("Agent      Windows user ${mia.desktop.config.user}, folders under ${mia.desktop.root}")
+                appendLine("Network    not filtered: the agent reaches Internet and your intranet like any local user")
+                return@buildString
+            }
             appendLine("Harness    ${p.harness?.name?.let { "$it (default, can change at each start)" } ?: "chosen at start"}")
             appendLine("Network    ${p.network.mode.label}")
             appendLine("Resources  ${p.resources.cpus} CPU, ${p.resources.memoryGb} GB")

@@ -73,6 +73,27 @@ data class Mirror(
 data class StackSelection(val name: String, val version: String? = null)
 
 @Serializable
+enum class Isolation {
+    /** The agent works in a Docker container (Linux, or WSL 2 on Windows). */
+    @SerialName("container") Container,
+
+    /** Windows only: the agent works as a separate, non-admin Windows user in its own session. */
+    @SerialName("windows-user") WindowsUser;
+
+    val label: String get() = when (this) {
+        Container -> "container (Docker)"
+        WindowsUser -> "separate Windows user"
+    }
+}
+
+/** Windows "desktop" mode: the agent's Windows user and the folder holding the agent's copies. */
+@Serializable
+data class DesktopConfig(
+    val user: String = "mia-agent",
+    val root: String = "C:\\mia-agent",
+)
+
+@Serializable
 data class Project(
     val name: String,
     val folders: List<FolderBinding> = emptyList(),
@@ -86,6 +107,8 @@ data class Project(
     val agentGid: Int = 10001,
     val gitAuthorName: String = "Mia (agent)",
     val gitAuthorEmail: String = "agent@mia.invalid",
+    /** How the agent is isolated from the user. */
+    val isolation: Isolation = Isolation.Container,
 ) {
     fun folder(name: String): FolderBinding? = folders.firstOrNull { it.name == name }
 }
@@ -104,6 +127,8 @@ data class GlobalConfig(
     val harnessModels: Map<String, mia.harness.ModelRef> = emptyMap(),
     /** Model lists edited by the user (Harnesses → Model), replacing those of the descriptors. */
     val harnessModelLists: Map<String, List<mia.harness.ModelRef>> = emptyMap(),
+    /** Windows desktop mode (projects with [Isolation.WindowsUser]). */
+    val desktop: DesktopConfig = DesktopConfig(),
     val theme: String = "dark",
 )
 

@@ -10,6 +10,8 @@ import dev.billionaire.widgets.Dim
 import dev.billionaire.widgets.LabelStyle
 import dev.billionaire.widgets.ListView
 import dev.billionaire.widgets.Widget
+import mia.core.Os
+import mia.project.Isolation
 import mia.project.Project
 
 class HomeScreen(ui: Ui) : Screen(ui) {
@@ -79,7 +81,13 @@ class HomeScreen(ui: Ui) : Screen(ui) {
         if (blockedByOtherSession(p.name, "Delete")) return
         ui.confirm("Delete project", "Delete project ${p.name}? Its containers are stopped. Your folders on the host are not touched.", yes = "Delete") { ok ->
             if (!ok) return@confirm
-            ui.confirm("Agent volumes", "Also delete the volumes holding the agent's working copies and its conversations? Changes not yet brought back will be lost. The caches shared with other projects are kept.", yes = "Delete volumes", no = "Keep") { vol ->
+            val desktop = p.isolation == Isolation.WindowsUser
+            val (what, yes) = if (desktop) {
+                "Also delete the agent's folders in ${mia.desktop.projectDir(p)}? Changes not yet brought back will be lost." to "Delete folders"
+            } else {
+                "Also delete the volumes holding the agent's working copies and its conversations? Changes not yet brought back will be lost. The caches shared with other projects are kept." to "Delete volumes"
+            }
+            ui.confirm(if (desktop) "Agent folders" else "Agent volumes", what, yes = yes, no = "Keep") { vol ->
                 ui.background({ mia.deleteProject(p, vol) }) {
                     ui.message("Project ${p.name} deleted.")
                     list.items = mia.store.list()
@@ -93,12 +101,68 @@ class DoctorScreen(ui: Ui) : Screen(ui) {
     override val title = "Host diagnostics"
 
     override fun build(): Widget = column(spacing = 1, padding = PAD) {
-        header("Diagnostics", "Host checks: Docker, agent user, git, VS Code settings.")
-        val lv = listView(listOf("Checking…"), { it }) { title = "Results" }
-        row { button("&Back") { ui.back() } }
+        header("Diagnostics", "Host checks: Docker, the agent user (Windows desktop mode), git, VS Code settings.")
+        lv = listView(listOf("Checking…"), { it }) { title = "Results" }
+        row(spacing = 2) {
+            if (Os.isWindows) button("Agent &user…") { agentUser() }
+            button("&Back") { ui.back() }
+        }
+        refresh()
+        lv.height = Dim.Fill()
+    }
+
+    private lateinit var lv: ListView<String>
+
+    private fun refresh() {
+        lv.items = listOf("Checking…")
         ui.background({ mia.doctor() }) { items ->
             lv.items = items.map { (if (it.ok == true) "OK   " else if (it.ok == false) "FAIL " else "WARN ") + it.message }
         }
-        lv.height = Dim.Fill()
+    }
+
+    /** Windows desktop mode: the agent's user, where its folders go, its password, and the script for IT. */
+    private fun agentUser() {
+        val d = mia.desktop
+        val items = listOf("names", "password", "script", "forget")
+        fun label(i: String) = when (i) {
+            "names" -> "User and folder…   (now: ${d.config.user}, ${d.config.root})"
+            "password" -> "Save the password of ${d.config.user}…" + if (d.hasPassword) "   (saved)" else "   (not saved)"
+            "script" -> "Script to create ${d.config.user} (run once by an administrator)…"
+            else -> "Forget the saved password"
+        }
+        ui.choose("Agent user (Windows)", items, ::label) { i ->
+            when (i) {
+                "names" -> ui.prompt("Agent user", "Local Windows user the agent works as (standard user, no admin rights):", d.config.user) { user ->
+                    if (user.isEmpty()) return@prompt
+                    ui.prompt("Agent folders", "Folder holding the agent's copies. Mia creates it with permissions for you and ${user} only; it must not exist yet, or belong to you.", d.config.root) { root ->
+                        if (root.isEmpty()) return@prompt
+                        mia.setDesktop(d.config.copy(user = user, root = root))
+                        ui.message("Agent user: $user, folders in $root.", LabelStyle.Success)
+                        refresh()
+                    }
+                }
+                "password" -> ui.prompt(
+                    "Password of ${d.config.user}",
+                    "Mia stores it encrypted with Windows (DPAPI): only your Windows account can read it. It is used to run Mia's helper as ${d.config.user}.",
+                    password = true,
+                ) { pw ->
+                    if (pw.isEmpty()) return@prompt
+                    val chars = pw.toCharArray()
+                    ui.background({ try { d.savePassword(chars) } finally { chars.fill(' ') } }) {
+                        ui.message("Password saved.", LabelStyle.Success)
+                        refresh()
+                    }
+                }
+                "script" -> ui.background({ d.writeAdminScript() }) { f ->
+                    ui.alert(
+                        "Script for an administrator",
+                        "Saved as $f.\n\nAn administrator runs it once in an elevated PowerShell:\n  powershell -ExecutionPolicy Bypass -File \"$f\"\n\n" +
+                            "It creates ${d.config.user} as a local standard user (no admin rights, no domain credentials). " +
+                            "Then log in once as ${d.config.user} (Switch user) to create its profile, and save its password here.",
+                    )
+                }
+                else -> { d.forgetPassword(); ui.message("Password forgotten."); refresh() }
+            }
+        }
     }
 }
