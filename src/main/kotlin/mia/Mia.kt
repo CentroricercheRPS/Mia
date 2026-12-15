@@ -434,11 +434,10 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         prepared: List<PreparedSyncOut>,
         commitDecisions: Map<String, CommitDecision>,
         fileDecisions: Map<String, Map<String, FileDecision>>,
-        authorMode: SyncOut.AuthorMode,
         progress: Progress,
     ): List<SyncOut.Result> {
         val out = prepared.map { prep ->
-            SyncOut(paths(p)).apply(prep, commitDecisions, fileDecisions[prep.folder.folder.name].orEmpty(), authorMode, progress, modelCoAuthor(p)?.ident)
+            SyncOut(paths(p)).apply(prep, commitDecisions, fileDecisions[prep.folder.folder.name].orEmpty(), progress, modelCoAuthor(p)?.ident)
         }
         log(p, "sync out: " + out.joinToString { r ->
             "${r.commitOutcomes.values.count { it == mia.sync.CommitOutcome.Applied }} commits applied, ${r.filesApplied} files applied, ${r.filesDeferred} deferred"
@@ -569,34 +568,47 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         store.saveGlobal(global.copy(harnessVersions = global.harnessVersions + (name to version)))
     }
 
-    /** Declares the model [name] uses (null: none): added as Co-Authored-By to the commits imported from now on. */
-    fun setHarnessModel(name: String, model: mia.harness.ModelRef?) {
+    /** Models proposed for each family, from ~/.mia/models.txt (kept up to date by the user). */
+    val models = mia.harness.ModelCatalog(home.modelsFile)
+
+    /** Declares the model [name] uses: added as Co-Authored-By to the commits imported from now on. */
+    fun setHarnessModel(name: String, model: mia.harness.ModelRef) {
         val d = harnesses.get(name).descriptor
-        if (model != null && d.ownCoAuthor) throw MiaException("${d.title} adds its own Co-Authored-By line: Mia adds none.")
-        if (model != null && !mia.harness.ModelRef.valid(model.name, model.email)) throw MiaException("Invalid model '${model.ident}'.")
-        store.saveGlobal(global.copy(harnessModels = if (model == null) global.harnessModels - name else global.harnessModels + (name to model)))
+        if (d.ownCoAuthor) throw MiaException("${d.title} adds its own Co-Authored-By line: Mia adds none.")
+        if (!mia.harness.ModelRef.valid(model.name, model.email)) throw MiaException("Invalid model '${model.ident}'.")
+        store.saveGlobal(global.copy(harnessModels = global.harnessModels + (name to model)))
     }
 
-    /** Models proposed for [name]: the user's list if edited, otherwise the descriptor's. */
-    fun modelsOf(name: String): List<mia.harness.ModelRef> =
-        global.harnessModelLists[name] ?: harnesses.get(name).descriptor.models
-
-    /** True if the user edited the model list of [name]. */
-    fun modelListEdited(name: String): Boolean = name in global.harnessModelLists
-
-    /** Replaces the model list of [name]; null goes back to the descriptor's. The declared model is not changed. */
-    fun setModelList(name: String, models: List<mia.harness.ModelRef>?) {
-        harnesses.get(name)
-        models?.forEach { if (!mia.harness.ModelRef.valid(it.name, it.email)) throw MiaException("Invalid model '${it.ident}'.") }
-        val lists = if (models == null) global.harnessModelLists - name else global.harnessModelLists + (name to models.distinctBy { it.ident })
-        store.saveGlobal(global.copy(harnessModelLists = lists))
+    /** Families of models the agent of [p] can use: those of its harness, or all of them in desktop mode. */
+    fun modelFamiliesOf(p: Project): List<String> = when {
+        p.isolation == Isolation.WindowsUser -> models.read().families.keys.toList()
+        else -> p.harness?.name?.let { h -> runCatching { harnesses.get(h).descriptor.modelFamilies }.getOrNull() }.orEmpty()
     }
 
-    /** Co-Authored-By for the commits of [p]: the model declared for the project's last harness, if any. */
+    /**
+     * Whether the commits of [p] must credit a declared model: always, except for a harness that adds its own line
+     * (Claude Code) and for sessions with no harness (the shell: the commits are the user's).
+     */
+    fun modelRequired(p: Project): Boolean = when {
+        p.isolation == Isolation.WindowsUser -> true
+        else -> p.harness?.name?.let { h -> runCatching { !harnesses.get(h).descriptor.ownCoAuthor }.getOrDefault(false) } ?: false
+    }
+
+    /** Co-Authored-By for the commits of [p]: the project's model in desktop mode, else the one declared for its last harness. */
     fun modelCoAuthor(p: Project): mia.harness.ModelRef? {
-        val h = p.harness?.name ?: return null
-        val d = runCatching { harnesses.get(h).descriptor }.getOrNull() ?: return null
-        return if (d.ownCoAuthor) null else global.harnessModels[h]
+        if (p.isolation == Isolation.WindowsUser) return p.model
+        if (!modelRequired(p)) return null
+        return global.harnessModels[p.harness!!.name]
+    }
+
+    /** Declares the model of [p]: for the project in desktop mode, for its harness otherwise (every project using it). */
+    fun declareModel(p: Project, model: mia.harness.ModelRef): Project {
+        if (p.isolation == Isolation.WindowsUser) {
+            if (!mia.harness.ModelRef.valid(model.name, model.email)) throw MiaException("Invalid model '${model.ident}'.")
+            return p.copy(model = model).also { store.save(it) }
+        }
+        setHarnessModel(p.harness?.name ?: throw MiaException("${p.name} has no harness to declare a model for."), model)
+        return p
     }
 
     /** Company mirror (npm/PyPI) used to install harnesses; null for the public registries. */

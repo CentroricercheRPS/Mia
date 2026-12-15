@@ -385,13 +385,18 @@ class GeneratorTest {
     }
 
     @Test
-    fun `built-in harnesses list models, except Claude Code which credits itself`() {
+    fun `every built-in harness declares model families that the built-in list knows`() {
         val all = registry.all().associate { it.descriptor.name to it.descriptor }
         assertTrue(all.getValue("claude-code").ownCoAuthor)
-        assertTrue(all.getValue("claude-code").models.isEmpty())
-        assertTrue(all.getValue("codex").models.all { it.email == "noreply@openai.com" } && all.getValue("codex").models.isNotEmpty())
+        assertEquals(listOf("gpt"), all.getValue("codex").modelFamilies)
+        val known = mia.harness.ModelCatalog.parse(mia.harness.ModelCatalog.builtIn())
+        assertTrue(known.problems.isEmpty(), known.problems.toString())
+        for (d in all.values) {
+            assertTrue(d.modelFamilies.isNotEmpty(), d.name)
+            for (f in d.modelFamilies) assertTrue(known.families[f]?.models?.isNotEmpty() == true, "${d.name}: $f")
+        }
         val base = "name: x\ninstall: { method: npm, package: x }\nbin: [x]\n"
-        assertFailsWith<Exception> { HarnessRegistry.parse(base + "models: [{ name: \"M\", email: \"not-an-address\" }]\n", "test") }
+        assertFailsWith<Exception> { HarnessRegistry.parse(base + "modelFamilies: [\"Not A Name\"]\n", "test") }
     }
 
     @Test

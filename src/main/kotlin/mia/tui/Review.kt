@@ -4,7 +4,6 @@ import dev.billionaire.button
 import dev.billionaire.column
 import dev.billionaire.label
 import dev.billionaire.listView
-import dev.billionaire.radioGroup
 import dev.billionaire.render.ButtonVariant
 import dev.billionaire.row
 import dev.billionaire.textArea
@@ -13,12 +12,12 @@ import dev.billionaire.widgets.Dim
 import dev.billionaire.widgets.Label
 import dev.billionaire.widgets.LabelStyle
 import dev.billionaire.widgets.ListView
-import dev.billionaire.widgets.RadioGroup
 import dev.billionaire.widgets.TextArea
 import dev.billionaire.widgets.Widget
 import mia.git.HostGit
 import mia.network.ProxyLog
 import mia.project.NetworkMode
+import mia.project.Isolation
 import mia.project.Project
 import mia.sync.CommitDecision
 import mia.sync.CommitItem
@@ -48,7 +47,6 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
     private val commitDecisions = LinkedHashMap<String, CommitDecision>()
     private val editedMessages = HashMap<String, String>()
     private val fileDecisions = HashMap<Pair<String, String>, FileDecision>()
-    private var authorMode = SyncOut.AuthorMode.KeepAgent
 
     override fun build(): Widget {
         midSession = !mia.locks.acquire(name)
@@ -160,13 +158,9 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
                 msg = textArea("") { height = Dim.Fixed(8); title = "Commit message (editable)" }
             }
         }
-        lateinit var author: RadioGroup
         b.row(spacing = 2) {
-            label("Author on the host:")
             val ident = runCatching { prepared.firstNotNullOfOrNull { HostGit(it.folder.hostDir).userIdent() } }.getOrNull() ?: "you"
-            author = radioGroup(listOf("keep the agent (${p.gitAuthorName})", "$ident, with Co-Authored-By"), if (authorMode == SyncOut.AuthorMode.KeepAgent) 0 else 1) {
-                authorMode = if (it == 0) SyncOut.AuthorMode.KeepAgent else SyncOut.AuthorMode.MeWithCoAuthor
-            }.also { it.horizontal = true }
+            label("Author on the host: $ident" + (mia.modelCoAuthor(p)?.let { ", with Co-Authored-By: ${it.ident}" } ?: if (mia.modelRequired(p)) ", with Co-Authored-By: the model (asked before applying)" else ""), LabelStyle.Muted)
         }
         b.row(spacing = 2) {
             button("&Accept", ButtonVariant.Primary) { decide { CommitDecision.Accept(msg.text) } }
@@ -275,8 +269,8 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
                 appendLine("Commits: $accepted to apply ($edited with an edited message), " +
                     "${commits.count { commitDecisions[it.info.sha] == CommitDecision.Reject }} rejected, " +
                     "${commits.count { commitDecisions[it.info.sha] == null || commitDecisions[it.info.sha] == CommitDecision.Defer }} deferred.")
-                appendLine("Author: ${if (authorMode == SyncOut.AuthorMode.KeepAgent) "the agent" else "you, with Co-Authored-By"}")
-                mia.modelCoAuthor(p)?.let { appendLine("Model: Co-Authored-By: ${it.ident} (declared for ${p.harness?.name}, Harnesses screen)") }
+                appendLine("Author: you" + (mia.modelCoAuthor(p)?.let { ", with Co-Authored-By: ${it.ident}" } ?: ""))
+                if (mia.modelRequired(p) && mia.modelCoAuthor(p) == null) appendLine("Model: not declared yet, you will be asked before applying.")
             }
             if (rows.isNotEmpty()) {
                 appendLine("Files: ${apply.size} to apply (${deletions.size} deletions), " +
@@ -324,12 +318,20 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
     }
 
     private fun applyAll() {
+        // the imported commits credit the model that wrote them: it must be declared first
+        val anyCommit = commitDecisions.values.any { it is CommitDecision.Accept }
+        if (anyCommit && mia.modelRequired(p) && mia.modelCoAuthor(p) == null) {
+            val what = if (p.isolation == Isolation.WindowsUser) "the agent of ${p.name}" else p.harness?.name ?: p.name
+            return chooseModel(what, mia.modelFamiliesOf(p), null) { m ->
+                ui.background({ mia.declareModel(p, m) }) { q -> p = q; applyAll() }
+            }
+        }
         val log = resetBody().logArea("Applying")
         stepLabel.text = "Applying to the host…"
         val fileDec = prepared.associate { pr ->
             pr.folder.folder.name to pr.files.associate { it.path to (fileDecisions[pr.folder.folder.name to it.path] ?: FileDecision.Defer) }
         }
-        ui.background({ pr -> mia.applySyncOut(p, prepared, commitDecisions, fileDec, authorMode, pr) }, onProgress = { log.appendLine(it) }, onError = { e ->
+        ui.background({ pr -> mia.applySyncOut(p, prepared, commitDecisions, fileDec, pr) }, onProgress = { log.appendLine(it) }, onError = { e ->
             stepLabel.text = "Application aborted"; stepLabel.variant = LabelStyle.Error
             body.row { button("&Back") { ui.backTo { it is ProjectScreen || it is HomeScreen } } }
             ui.error(e)

@@ -109,7 +109,6 @@ class DesktopAgentFolderTest {
             review,
             review.commits.associate { it.info.sha to CommitDecision.Accept(it.info.message) },
             review.files.associate { it.path to FileDecision.Apply },
-            SyncOut.AuthorMode.KeepAgent,
             quiet,
         )
         assertEquals(listOf(CommitOutcome.Applied), result.commitOutcomes.values.toList(), result.commitErrors.toString())

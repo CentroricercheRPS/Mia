@@ -57,6 +57,7 @@ class HarnessScreen(ui: Ui) : Screen(ui) {
         val g = mia.global
         info.text = "Active: " + (g.harnessVersions.entries.joinToString { "${it.key} ${it.value}" }.ifEmpty { "none yet" }) +
             "\nModels (Co-Authored-By on imported commits): " + (g.harnessModels.entries.joinToString { "${it.key} ${it.value.name}" }.ifEmpty { "none declared" }) +
+            "\nModel list, edited by hand: ${mia.models.file}" +
             "\nInstall mirror: " + (g.harnessMirror ?: "none (public npm and PyPI registries)")
         ui.background({ mia.harnessStore.installed() }, onError = { list.items = emptyList() }) { list.items = it }
     }
@@ -129,49 +130,14 @@ class HarnessScreen(ui: Ui) : Screen(ui) {
         ui.choose("Model of which harness?", all, { d -> d.title + "  (${d.name})" + (mia.global.harnessModels[d.name]?.let { "  · ${it.name}" } ?: "") }) { pickModel(it) }
     }
 
-    /**
-     * The list holds the harness's models (the user's own list once edited) and the actions that update it: adding a
-     * model also declares it; removing one leaves the declared model as it is.
-     */
+    /** The models of the harness's families, from ~/.mia/models.txt: the user adds new ones there by hand. */
     private fun pickModel(d: HarnessDescriptor) {
-        val none = "(none: no Co-Authored-By line)"
-        val addItem = "+ Add a model to the list…"
-        val removeItem = "- Remove a model from the list…"
-        val resetItem = "* Back to the built-in list"
-        val models = mia.modelsOf(d.name)
-        val current = mia.global.harnessModels[d.name]
-        val items = buildList {
-            add(none)
-            models.forEach { add(it.ident) }
-            current?.ident?.takeIf { c -> models.none { it.ident == c } }?.let { add(it) }
-            add(addItem)
-            if (models.isNotEmpty()) add(removeItem)
-            if (mia.modelListEdited(d.name)) add(resetItem)
-        }
-        ui.choose("Model used by ${d.title}" + (current?.let { " (now ${it.name})" } ?: ""), items, { it }) { pick ->
-            when (pick) {
-                none -> save(d, null)
-                addItem -> ui.prompt("Add a model for ${d.title}", "Name and company address, as in the commit line (e.g. GPT-5 <noreply@openai.com>). It is added to the list and declared.") { text ->
-                    val m = ModelRef.parse(text) ?: return@prompt ui.alert("Model", "Write it as: Name <noreply@company.com>.")
-                    ui.background({ mia.setModelList(d.name, mia.modelsOf(d.name) + m) }) { save(d, m) }
-                }
-                removeItem -> ui.choose("Remove from the list of ${d.title}", models, { it.ident }) { m ->
-                    ui.background({ mia.setModelList(d.name, mia.modelsOf(d.name) - m) }) {
-                        ui.message("${m.name} removed from the list of ${d.title}." + (if (m == current) " It stays declared until you pick another." else ""))
-                        pickModel(d)
-                    }
-                }
-                resetItem -> ui.confirm("Model list", "Drop your list for ${d.title} and go back to the one in its descriptor? The declared model is not changed.", yes = "Reset") { ok ->
-                    if (ok) ui.background({ mia.setModelList(d.name, null) }) { pickModel(d) }
-                }
-                else -> save(d, models.firstOrNull { it.ident == pick } ?: current)
-            }
-        }
+        chooseModel(d.title, d.modelFamilies, mia.global.harnessModels[d.name]) { save(d, it) }
     }
 
-    private fun save(d: HarnessDescriptor, m: ModelRef?) {
+    private fun save(d: HarnessDescriptor, m: ModelRef) {
         ui.background({ mia.setHarnessModel(d.name, m) }) {
-            ui.message(if (m == null) "${d.title}: no Co-Authored-By line." else "${d.title}: commits imported from now on get Co-Authored-By: ${m.ident}", LabelStyle.Success)
+            ui.message("${d.title}: commits imported from now on get Co-Authored-By: ${m.ident}", LabelStyle.Success)
             refresh()
         }
     }

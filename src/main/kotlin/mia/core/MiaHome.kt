@@ -8,6 +8,8 @@ class MiaHome(val root: File) {
     val projectsDir: File get() = File(root, "projects")
     val harnessesDir: File get() = File(root, "harnesses")
     val imagesDir: File get() = File(root, "images")
+    /** Models proposed for each family (Harnesses → Model), edited by hand. */
+    val modelsFile: File get() = File(root, "models.txt")
 
     fun projectDir(name: String): File = File(projectsDir, name)
 

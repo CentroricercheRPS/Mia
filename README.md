@@ -190,9 +190,9 @@ Diagnostics checks the service, the password, and what `mia-agent` can read and 
    verifies the sandbox. Finally it opens the harness in the
    terminal.
 4. When you exit the harness, Mia reopens the **review**:
-   - **commits**: accept, with an editable message, or reject or defer. As the author you can keep the agent or use
-     yourself with `Co-Authored-By`. If you declared the model the harness uses (**Harnesses → Model**), every
-     imported commit also gets `Co-Authored-By: <model> <noreply@company>`;
+   - **commits**: accept, with an editable message, or reject or defer. You are the author of the imported
+     commits, and each one gets `Co-Authored-By: <model> <noreply@company>` for the model the harness uses (see
+     **Harnesses → Model**; if none is declared yet, Mia asks before applying);
    - uncommitted **files**: apply, discard, defer or, for conflicts, keep both versions (`<file>.agent`). "Executable"
      files (build, CI, IDE, scripts) are highlighted;
    - deletions must be confirmed separately.
@@ -356,11 +356,23 @@ limited to the installation domains. **Harnesses → Mirror** sets the company n
 
 **Harnesses → Model** declares the model a harness is using. Commits imported from the agent then get
 `Co-Authored-By: <model> <email>` (in `harnessModels` in `config.yaml`), credited to the harness used last in the
-project. Claude Code adds its own line, so it has no model (`ownCoAuthor: true`); a line already crediting the same
-address is not added twice. The list starts from the descriptor's `models` and you can update it from the same
-dialog: **Add a model** (`Name <noreply@company.com>`, also declared), **Remove a model**, and **Back to the built-in
-list**. Your list is kept per harness in `harnessModelLists` in `config.yaml` and survives Mia updates; the declared
-model stays as it is when the list changes.
+project. The model must be declared: if it is not, Mia asks for it when a session starts with that harness, and
+again before applying commits. Claude Code adds its own line, so it has no model (`ownCoAuthor: true`); a line
+already crediting the same address is not added twice. Shell-only sessions credit no model. In desktop mode the
+model is declared per project (`model` in its file), chosen from every family.
+
+Each harness lists the **model families** it can use (`modelFamilies`, e.g. agy: `[gemini, claude, gpt]`). The
+models of each family are in `~/.mia/models.txt`, a plain text file you keep up to date by hand: Mia creates it
+from its built-in list the first time and never rewrites it.
+
+```
+[claude] noreply@anthropic.com      # a family and the email of all its models
+Claude Opus 5.5
+Claude Sonnet 5.5
+[gpt] noreply@openai.com
+GPT-5.1
+My Model <noreply@example.com>      # a model with its own email
+```
 
 The built-in YAML descriptors are in `src/main/resources/harnesses/`. To add one, put a file in
 `~/.mia/harnesses/<name>.yaml`:
@@ -378,8 +390,7 @@ stateDir: /home/mia/.my-agent
 sessions: [sessions/, history.jsonl]   # per-project data inside stateDir ("/" = directory)
 resumeArgs: [--continue]              # resumes the last conversation (only if it is per project)
 minVersion: "2.0.0"                   # optional: older versions belong to a package it no longer installs
-models:                               # optional: choices for Harnesses → Model (Co-Authored-By)
-  - { name: "My Model 1", email: "noreply@example.com" }
+modelFamilies: [claude, gpt]          # families in ~/.mia/models.txt, for Harnesses → Model (Co-Authored-By)
 ```
 
 ## What Mia does NOT cover

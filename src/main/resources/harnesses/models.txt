@@ -1,0 +1,41 @@
+# Models Mia proposes when you declare which model a harness uses (Harnesses -> Model).
+# The declared model is credited on every commit Mia imports: Co-Authored-By: <model> <email>
+#
+# Edit this file by hand to follow new releases: Mia reads it every time.
+# A family starts with "[name] email"; every model below it uses that email.
+# A model line can also give its own: Name <noreply@company.com>
+# Each harness lists the families it can use (modelFamilies in its descriptor).
+
+[claude] noreply@anthropic.com
+Claude Opus 5.5
+Claude Sonnet 5.5
+Claude Haiku 5.5
+Claude Fable 5.2
+Claude Opus 4.5
+Claude Sonnet 4.5
+
+[gpt] noreply@openai.com
+GPT-5.1
+GPT-5.1-Codex
+GPT-5
+GPT-5-Codex
+GPT-OSS 120B
+
+[gemini] noreply@google.com
+Gemini 3 Pro
+Gemini 2.5 Pro
+
+[grok] noreply@x.ai
+Grok 4
+Grok Code Fast 1
+
+[kimi] noreply@moonshot.ai
+Kimi K2 Thinking
+Kimi K2
+
+[qwen] noreply@alibaba.com
+Qwen3-Coder
+
+[deepseek] noreply@deepseek.com
+DeepSeek-V3.2
+DeepSeek-V3.1

@@ -305,3 +305,24 @@ internal fun Screen.holderHint(name: String, locks: mia.project.ProjectLocks = m
         "(another terminal, suspended with Ctrl+Z, or stuck), end it with: kill $pid. The session's containers keep running; " +
         "Review then works as usual."
 }
+
+/**
+ * Picks a model of [families] from ~/.mia/models.txt, the list the user keeps up to date by hand. There is no "none":
+ * the commits Mia imports always credit the model that wrote them.
+ */
+fun Screen.chooseModel(what: String, families: List<String>, current: mia.harness.ModelRef?, onCancel: () -> Unit = {}, onPick: (mia.harness.ModelRef) -> Unit) {
+    val parsed = runCatching { mia.models.read() }.getOrElse { return ui.alert("Model", "Cannot read ${mia.models.file}: ${it.message}", onCancel) }
+    val models = families.flatMap { parsed.families[it]?.models.orEmpty() }.distinctBy { it.ident }
+    val problems = if (parsed.problems.isEmpty()) "" else "\n\nLines skipped in the file:\n" + parsed.problems.take(5).joinToString("\n")
+    if (models.isEmpty()) {
+        return ui.alert(
+            "Model",
+            "${mia.models.file} lists no model of the families of $what (${families.joinToString().ifEmpty { "none declared" }}). " +
+                "Add them there, under [family] email, then retry." + problems,
+            onCancel,
+        )
+    }
+    if (problems.isNotEmpty()) ui.message(problems.trim().lines().drop(1).first(), LabelStyle.Warning)
+    val items = models + listOfNotNull(current?.takeIf { c -> models.none { it.ident == c.ident } })
+    ui.choose("Model used by $what" + (current?.let { " (now ${it.name})" } ?: "") + " · list: ${mia.models.file}", items, { it.ident }, onCancel, onPick)
+}

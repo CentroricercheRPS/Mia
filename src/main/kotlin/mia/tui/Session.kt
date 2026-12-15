@@ -111,10 +111,23 @@ class SessionScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner
         ui.choose("Harness for this session", names + SHELL_ONLY, ::label, onCancel = { ui.back() }) { n ->
             p = if (n == SHELL_ONLY) p.copy(harness = null) else mia.rememberHarness(p, n)
             log.appendLine("Harness: ${label(n)}")
-            when {
-                n == SHELL_ONLY -> startShell()
-                mia.canResume(p, n) -> chooseConversation(n)
-                else -> checkHarness()
+            if (n == SHELL_ONLY) return@choose startShell()
+            ensureModel(n) { if (mia.canResume(p, n)) chooseConversation(n) else checkHarness() }
+        }
+    }
+
+    /** The commits this session brings back credit the model that wrote them: it must be declared before starting. */
+    private fun ensureModel(harness: String, next: () -> Unit) {
+        if (!mia.modelRequired(p) || mia.modelCoAuthor(p) != null) {
+            mia.modelCoAuthor(p)?.let { log.appendLine("Model: ${it.ident} (change it in Harnesses → Model)") }
+            return next()
+        }
+        stepLabel.text = "Which model does $harness use? Imported commits credit it with Co-Authored-By."
+        chooseModel(mia.harnesses.get(harness).descriptor.title, mia.modelFamiliesOf(p), null, onCancel = { ui.back() }) { m ->
+            ui.background({ mia.declareModel(p, m) }, onError = ::failed) { q ->
+                p = q
+                log.appendLine("Model: ${m.ident}")
+                next()
             }
         }
     }

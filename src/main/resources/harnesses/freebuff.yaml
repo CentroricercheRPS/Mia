@@ -10,6 +10,7 @@ runtimeDomains: [.codebuff.com, .freebuff.com]
 # credentials and the downloaded binary
 stateDir: /home/mia/.config/manicode
 requires: [node]
+modelFamilies: [gpt, claude, gemini, grok, kimi, qwen, deepseek]
 notes: >-
   Free and ad-supported: according to its README, messages, agent traces and files are used to run the service,
   personalize ads and train models, and some models share data with third parties. Do not use it on code you

@@ -80,12 +80,12 @@ class CommitReviewTest {
         )
         val outcomes = LinkedHashMap<String, CommitOutcome>()
         val errors = ArrayList<String>()
-        syncOut().applyBranch(s.hg, "main", s.items, decisions, SyncOut.AuthorMode.KeepAgent, "Mia (agent) <agent@mia.invalid>", outcomes, errors)
+        syncOut().applyBranch(s.hg, "main", s.items, decisions, outcomes, errors)
 
         assertEquals(listOf(CommitOutcome.Applied, CommitOutcome.Rejected, CommitOutcome.Applied), s.items.map { outcomes[it.info.sha] })
         assertTrue(errors.isEmpty(), errors.toString())
         val log = git(s.host, "log", "--format=%an|%s", "main")
-        assertEquals(listOf("Mia (agent)|change a", "Mia (agent)|Add file a", "User|first"), log.lines())
+        assertEquals(listOf("User|change a", "User|Add file a", "User|first"), log.lines(), "you are the author of the imported commits")
         assertEquals("revised message", git(s.host, "log", "-1", "--skip=1", "--format=%b", "main"))
         assertEquals("A2", File(s.host, "a.txt").readText().trim())
         assertFalse(File(s.host, "b.txt").exists(), "the rejected commit's file must not arrive")
@@ -98,30 +98,28 @@ class CommitReviewTest {
     }
 
     @Test
-    fun `user as author with co-authored-by`() {
+    fun `the user is the author of the imported commits`() {
         val s = setup()
         val c1 = s.items.first()
         val outcomes = LinkedHashMap<String, CommitOutcome>()
-        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), SyncOut.AuthorMode.MeWithCoAuthor, "Mia (agent) <agent@mia.invalid>", outcomes, ArrayList())
+        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), outcomes, ArrayList())
         assertEquals(CommitOutcome.Applied, outcomes[c1.info.sha])
         assertEquals("User", git(s.host, "log", "-1", "--format=%an", "main"))
-        assertTrue(git(s.host, "log", "-1", "--format=%B", "main").contains("Co-Authored-By: Mia (agent) <agent@mia.invalid>"))
+        assertFalse(git(s.host, "log", "-1", "--format=%B", "main").contains("Co-Authored-By"), "no model declared: no line, and never the agent's identity")
     }
 
     @Test
-    fun `the declared model is credited in both author modes`() {
-        for (mode in SyncOut.AuthorMode.entries) {
-            File(tmp, "host").deleteRecursively(); File(tmp, "agent").deleteRecursively()
-            val s = setup()
-            val c1 = s.items.first()
-            val outcomes = LinkedHashMap<String, CommitOutcome>()
-            syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), mode,
-                "Mia (agent) <agent@mia.invalid>", outcomes, ArrayList(), modelIdent = "GPT-5 <noreply@openai.com>")
-            assertEquals(CommitOutcome.Applied, outcomes[c1.info.sha])
-            val body = git(s.host, "log", "-1", "--format=%B", "main")
-            assertTrue(body.contains("Co-Authored-By: GPT-5 <noreply@openai.com>"), "$mode: $body")
-            assertEquals(mode == SyncOut.AuthorMode.MeWithCoAuthor, body.contains("Co-Authored-By: Mia (agent)"), "$mode: $body")
-        }
+    fun `the declared model is credited too`() {
+        val s = setup()
+        val c1 = s.items.first()
+        val outcomes = LinkedHashMap<String, CommitOutcome>()
+        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)),
+            outcomes, ArrayList(), modelIdent = "GPT-5 <noreply@openai.com>")
+        assertEquals(CommitOutcome.Applied, outcomes[c1.info.sha])
+        val body = git(s.host, "log", "-1", "--format=%B", "main")
+        assertTrue(body.contains("Co-Authored-By: GPT-5 <noreply@openai.com>"), body)
+        assertFalse(body.contains("Mia (agent)"), body)
+        assertEquals("User", git(s.host, "log", "-1", "--format=%an", "main"))
     }
 
     @Test
@@ -132,7 +130,7 @@ class CommitReviewTest {
         val decisions = mapOf(c1.info.sha to CommitDecision.Reject, c2.info.sha to CommitDecision.Accept(c2.info.message), c3.info.sha to CommitDecision.Accept(c3.info.message))
         val outcomes = LinkedHashMap<String, CommitOutcome>()
         val errors = ArrayList<String>()
-        syncOut().applyBranch(s.hg, "main", s.items, decisions, SyncOut.AuthorMode.KeepAgent, "x <x@y>", outcomes, errors)
+        syncOut().applyBranch(s.hg, "main", s.items, decisions, outcomes, errors)
         assertEquals(CommitOutcome.Applied, outcomes[c2.info.sha])
         assertEquals(CommitOutcome.Failed, outcomes[c3.info.sha])
         assertEquals(1, errors.size)
@@ -148,7 +146,7 @@ class CommitReviewTest {
         git(s.host, "switch", "-q", "-c", "other")
         val c1 = s.items.first()
         val outcomes = LinkedHashMap<String, CommitOutcome>()
-        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), SyncOut.AuthorMode.KeepAgent, "x <x@y>", outcomes, ArrayList())
+        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), outcomes, ArrayList())
         assertEquals(CommitOutcome.Applied, outcomes[c1.info.sha])
         assertEquals("other", s.hg.currentBranch())
         assertEquals("add a", git(s.host, "log", "-1", "--format=%s", "main"))
@@ -172,7 +170,7 @@ class CommitReviewTest {
     private fun applyOne(s: Setup, c: CommitItem): Pair<CommitOutcome?, List<String>> {
         val outcomes = LinkedHashMap<String, CommitOutcome>()
         val errors = ArrayList<String>()
-        syncOut().applyBranch(s.hg, "main", listOf(c), mapOf(c.info.sha to CommitDecision.Accept(c.info.message)), SyncOut.AuthorMode.KeepAgent, "x <x@y>", outcomes, errors)
+        syncOut().applyBranch(s.hg, "main", listOf(c), mapOf(c.info.sha to CommitDecision.Accept(c.info.message)), outcomes, errors)
         return outcomes[c.info.sha] to errors
     }
 
@@ -221,7 +219,7 @@ class CommitReviewTest {
         val errors = ArrayList<String>()
         val notes = ArrayList<String>()
         syncOut().applyBranch(
-            s.hg, "main", listOf(c), mapOf(c.info.sha to CommitDecision.Accept(c.info.message)), SyncOut.AuthorMode.KeepAgent, "x <x@y>",
+            s.hg, "main", listOf(c), mapOf(c.info.sha to CommitDecision.Accept(c.info.message)),
             outcomes, errors, base = mapOf("README.md" to hashOf(readme)!!), notes = notes,
         )
         assertEquals(CommitOutcome.Applied, outcomes[c.info.sha])
@@ -240,7 +238,7 @@ class CommitReviewTest {
         val c1 = s.items.first()
         val outcomes = LinkedHashMap<String, CommitOutcome>()
         val errors = ArrayList<String>()
-        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), SyncOut.AuthorMode.KeepAgent, "x <x@y>", outcomes, errors)
+        syncOut().applyBranch(s.hg, "main", listOf(c1), mapOf(c1.info.sha to CommitDecision.Accept(c1.info.message)), outcomes, errors)
         assertEquals(CommitOutcome.Failed, outcomes[c1.info.sha])
         assertTrue(errors.single().contains("staged changes"))
         assertEquals("first", git(s.host, "log", "-1", "--format=%s"))

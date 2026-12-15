@@ -96,21 +96,41 @@ class MiaConversationTest {
     }
 
     @Test
-    fun `the user edits a harness's model list and the declared model credits the project's commits`() {
+    fun `models come from the user's file, by the harness's families, and must be declared`() {
         val mia = mia()
-        val builtIn = mia.modelsOf("codex")
-        assertTrue(builtIn.isNotEmpty())
-        val mine = ModelRef("GPT-9", "noreply@openai.com")
-        mia.setModelList("codex", builtIn.drop(1) + mine + mine)
-        assertEquals(builtIn.drop(1) + mine, mia.modelsOf("codex"), "the user's list replaces the descriptor's, without duplicates")
-        assertTrue(mia.modelListEdited("codex"))
-        mia.setHarnessModel("codex", mine)
-        assertEquals(mine, mia.modelCoAuthor(p.copy(harness = HarnessRef("codex"))))
-        mia.setModelList("codex", null)
-        assertEquals(builtIn, mia.modelsOf("codex"))
-        assertEquals(mine, mia.modelCoAuthor(p.copy(harness = HarnessRef("codex"))), "resetting the list keeps the declared model")
-        assertEquals(null, mia.modelCoAuthor(p), "Claude Code credits itself")
-        assertFailsWith<Exception> { mia.setHarnessModel("claude-code", mine) }
+        val file = mia.models.file
+        assertTrue(mia.models.modelsOf(listOf("gpt")).isNotEmpty(), "the file is created from the built-in list")
+        file.writeText(
+            """
+            # mine
+            [gpt] noreply@openai.com
+            GPT-9
+            GPT-9 <noreply@openai.com>
+            [gemini] noreply@google.com
+            Gemini 9 Pro
+            [other]
+            Model X <x@example.com>
+            no email here
+            """.trimIndent(),
+        )
+        val parsed = mia.models.read()
+        assertEquals(listOf("GPT-9"), parsed.families.getValue("gpt").models.map { it.name }, "duplicates are dropped")
+        assertEquals(1, parsed.problems.size, parsed.problems.toString())
+        assertEquals(listOf("GPT-9", "Gemini 9 Pro"), mia.models.modelsOf(listOf("gpt", "gemini", "missing")).map { it.name })
+        assertTrue(file.readText().startsWith("# mine"), "Mia never rewrites the user's file")
+
+        val codex = p.copy(harness = HarnessRef("codex"))
+        assertEquals(listOf("gpt"), mia.modelFamiliesOf(codex))
+        assertTrue(mia.modelRequired(codex))
+        assertEquals(null, mia.modelCoAuthor(codex))
+        val gpt9 = ModelRef("GPT-9", "noreply@openai.com")
+        mia.declareModel(codex, gpt9)
+        assertEquals(gpt9, mia.modelCoAuthor(codex))
+
+        assertFalse(mia.modelRequired(p), "Claude Code credits itself")
+        assertEquals(null, mia.modelCoAuthor(p))
+        assertFailsWith<Exception> { mia.setHarnessModel("claude-code", gpt9) }
+        assertFalse(mia.modelRequired(p.copy(harness = null)), "a shell session: the commits are the user's")
     }
 
     @Test

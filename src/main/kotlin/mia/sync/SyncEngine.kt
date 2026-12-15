@@ -239,13 +239,10 @@ class SyncOut(private val paths: ProjectPaths) {
         val commitNotes: List<String> = emptyList(),
     )
 
-    enum class AuthorMode { KeepAgent, MeWithCoAuthor }
-
     fun apply(
         p: PreparedSyncOut,
         commitDecisions: Map<String, CommitDecision>,
         fileDecisions: Map<String, FileDecision>,
-        authorMode: AuthorMode,
         progress: Progress,
         /** "Name <email>" of the model declared for the harness: a Co-Authored-By line on every imported commit. */
         modelIdent: String? = null,
@@ -262,7 +259,7 @@ class SyncOut(private val paths: ProjectPaths) {
             val byBranch = p.commits.groupBy { it.branch }
             for ((branch, items) in byBranch) {
                 progress.step("${f.folder.name}: applying commits on '$branch'")
-                applyBranch(hg, branch, items, commitDecisions, authorMode, f.project.gitAuthorName + " <" + f.project.gitAuthorEmail + ">", outcomes, errors, p.base, notes, modelIdent)
+                applyBranch(hg, branch, items, commitDecisions, outcomes, errors, p.base, notes, modelIdent)
             }
         }
         // skipped merges and undecided commits
@@ -323,8 +320,6 @@ class SyncOut(private val paths: ProjectPaths) {
         branch: String,
         items: List<CommitItem>,
         decisions: Map<String, CommitDecision>,
-        authorMode: AuthorMode,
-        agentIdent: String,
         outcomes: MutableMap<String, CommitOutcome>,
         errors: MutableList<String>,
         base: Manifest = emptyMap(),
@@ -402,15 +397,11 @@ class SyncOut(private val paths: ProjectPaths) {
                     outcomes[sha] = CommitOutcome.AlreadyPresent
                     continue
                 }
-                // without CHERRY_PICK_HEAD the commit uses the given author (or the user), not the original one
+                // without CHERRY_PICK_HEAD the commit is authored by the user, not by the agent; the declared model is credited
+                // with Co-Authored-By
                 g.git("cherry-pick", "--quit")
-                val coAuthors = listOfNotNull(agentIdent.takeIf { authorMode == AuthorMode.MeWithCoAuthor }, modelIdent)
-                val finalMsg = coAuthors.fold(msg) { m, who -> SyncOutPlanner.withCoAuthor(m, who) }
-                val args = mutableListOf("commit", "--quiet", "--cleanup=whitespace", "-F", "-")
-                if (authorMode == AuthorMode.KeepAgent) {
-                    args += listOf("--author", "${c.info.authorName} <${c.info.authorEmail}>", "--date", c.info.authorDate)
-                }
-                val r = g.git(*args.toTypedArray(), input = finalMsg.toByteArray(Charsets.UTF_8))
+                val finalMsg = modelIdent?.let { SyncOutPlanner.withCoAuthor(msg, it) } ?: msg
+                val r = g.git("commit", "--quiet", "--cleanup=whitespace", "-F", "-", input = finalMsg.toByteArray(Charsets.UTF_8))
                 if (!r.ok) {
                     g.git("reset", "--merge")
                     outcomes[sha] = CommitOutcome.Failed

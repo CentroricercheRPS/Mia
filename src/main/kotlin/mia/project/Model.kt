@@ -100,6 +100,8 @@ data class Project(
     val stacks: List<StackSelection> = emptyList(),
     /** Last harness used: proposed when a session starts, another one can be chosen each time. */
     val harness: HarnessRef? = null,
+    /** Desktop mode: the model the agent uses (there is no harness to declare it for), credited on imported commits. */
+    val model: mia.harness.ModelRef? = null,
     val network: NetworkConfig = NetworkConfig(),
     val resources: Resources = Resources(),
     val mirror: Mirror = Mirror(),
@@ -125,8 +127,6 @@ data class GlobalConfig(
     val harnessVersions: Map<String, String> = emptyMap(),
     /** Model each harness is declared to use (Harnesses screen): added as Co-Authored-By to imported commits. */
     val harnessModels: Map<String, mia.harness.ModelRef> = emptyMap(),
-    /** Model lists edited by the user (Harnesses → Model), replacing those of the descriptors. */
-    val harnessModelLists: Map<String, List<mia.harness.ModelRef>> = emptyMap(),
     /** Windows desktop mode (projects with [Isolation.WindowsUser]). */
     val desktop: DesktopConfig = DesktopConfig(),
     val theme: String = "dark",
