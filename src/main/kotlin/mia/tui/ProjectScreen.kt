@@ -38,7 +38,10 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
 
     override fun build(): Widget = column(spacing = 1, padding = PAD) {
         p = mia.store.load(name)
+        // another Mia is running a session here: only what works alongside it is offered
+        val busy = mia.locks.heldElsewhere(p.name)
         header("Project ${p.name}")
+        if (busy) label("Another Mia instance is running a session on ${p.name}: Review shows the agent's changes so far, Shell opens a shell in the running agent. Start, Stop and Edit come back when that session ends.", LabelStyle.Warning) { wrap = true }
         stateLabel = label("Status: …", LabelStyle.Muted)
         tabs {
             height = Dim.Fill()
@@ -68,12 +71,12 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
             }
         }
         row(spacing = 2) {
-            button("Start sessio&n", ButtonVariant.Primary) { ui.push(SessionScreen(ui, p.name)) }
-            button("&Review") { ui.push(ReviewScreen(ui, p.name)) }
+            if (!busy) button("Start sessio&n", ButtonVariant.Primary) { ui.push(SessionScreen(ui, p.name)) }
+            button("&Review", if (busy) ButtonVariant.Primary else ButtonVariant.Default) { ui.push(ReviewScreen(ui, p.name)) }
             button("&Shell") { shell() }
             button("&Verify") { verify() }
-            button("Sto&p") { stop() }
-            button("&Edit") { if (!blockedByOtherSession(p.name, "Edit")) ui.push(WizardScreen(ui, mia.store.load(p.name))) }
+            if (!busy) button("Sto&p") { stop() }
+            if (!busy) button("&Edit") { if (!blockedByOtherSession(p.name, "Edit")) ui.push(WizardScreen(ui, mia.store.load(p.name))) }
             button("&Back") { ui.back() }
         }
     }
