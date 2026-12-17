@@ -1,34 +1,22 @@
 package mia.harness
 
-import java.io.File
-
 /** A family of models from one company, e.g. claude or gemini: harnesses declare which families they can use. */
 data class ModelFamily(val name: String, val models: List<ModelRef>)
 
 /**
- * The models proposed for each family, in a plain text file the user keeps up to date by hand (~/.mia/models.txt).
- * It is created from the built-in list the first time; from then on it is the user's and Mia never rewrites it.
+ * The models proposed for each family. The list is part of Mia's sources (resources/harnesses/models.txt), kept up
+ * to date with new releases like the harness descriptors; it is not a user setting.
  */
-class ModelCatalog(val file: File) {
+class ModelCatalog(text: String = builtIn()) {
     data class Parsed(val families: Map<String, ModelFamily>, val problems: List<String>)
 
-    /** Creates the file from the built-in list if it does not exist yet. */
-    fun ensure() {
-        if (file.exists()) return
-        file.parentFile?.mkdirs()
-        file.writeText(builtIn())
-    }
+    private val parsed = parse(text)
+    val families: Map<String, ModelFamily> get() = parsed.families
+    val problems: List<String> get() = parsed.problems
 
-    fun read(): Parsed {
-        ensure()
-        return parse(file.readText())
-    }
-
-    /** The models of [families], in the order of the families and of the file, without duplicates. */
-    fun modelsOf(families: List<String>): List<ModelRef> {
-        val all = read().families
-        return families.flatMap { all[it]?.models.orEmpty() }.distinctBy { it.ident }
-    }
+    /** The models of [families], in the order of the families and of the list, without duplicates. */
+    fun modelsOf(families: List<String>): List<ModelRef> =
+        families.flatMap { this.families[it]?.models.orEmpty() }.distinctBy { it.ident }
 
     companion object {
         fun builtIn(): String = ModelCatalog::class.java.getResource("/harnesses/models.txt")!!.readText()

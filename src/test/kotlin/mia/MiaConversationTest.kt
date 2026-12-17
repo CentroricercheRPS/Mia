@@ -1,6 +1,7 @@
 package mia
 
 import mia.core.MiaHome
+import mia.harness.ModelCatalog
 import mia.harness.ModelRef
 import mia.project.FolderBinding
 import mia.project.GlobalConfig
@@ -96,13 +97,13 @@ class MiaConversationTest {
     }
 
     @Test
-    fun `models come from the user's file, by the harness's families, and must be declared`() {
+    fun `models come from the built-in list, by the harness's families, and must be declared`() {
         val mia = mia()
-        val file = mia.models.file
-        assertTrue(mia.models.modelsOf(listOf("gpt")).isNotEmpty(), "the file is created from the built-in list")
-        file.writeText(
+        assertTrue(mia.models.modelsOf(listOf("gpt")).isNotEmpty())
+        assertFalse(java.io.File(mia.home.root, "models.txt").exists(), "the list is not a user file")
+        val parsed = ModelCatalog.parse(
             """
-            # mine
+            # comment
             [gpt] noreply@openai.com
             GPT-9
             GPT-9 <noreply@openai.com>
@@ -113,11 +114,10 @@ class MiaConversationTest {
             no email here
             """.trimIndent(),
         )
-        val parsed = mia.models.read()
         assertEquals(listOf("GPT-9"), parsed.families.getValue("gpt").models.map { it.name }, "duplicates are dropped")
         assertEquals(1, parsed.problems.size, parsed.problems.toString())
-        assertEquals(listOf("GPT-9", "Gemini 9 Pro"), mia.models.modelsOf(listOf("gpt", "gemini", "missing")).map { it.name })
-        assertTrue(file.readText().startsWith("# mine"), "Mia never rewrites the user's file")
+        val catalog = ModelCatalog("[gpt] noreply@openai.com\nGPT-9\n[gemini] noreply@google.com\nGemini 9 Pro\n")
+        assertEquals(listOf("GPT-9", "Gemini 9 Pro"), catalog.modelsOf(listOf("gpt", "gemini", "missing")).map { it.name })
 
         val codex = p.copy(harness = HarnessRef("codex"))
         assertEquals(listOf("gpt"), mia.modelFamiliesOf(codex))

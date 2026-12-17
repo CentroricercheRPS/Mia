@@ -568,8 +568,8 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         store.saveGlobal(global.copy(harnessVersions = global.harnessVersions + (name to version)))
     }
 
-    /** Models proposed for each family, from ~/.mia/models.txt (kept up to date by the user). */
-    val models = mia.harness.ModelCatalog(home.modelsFile)
+    /** Models proposed for each family: the list built into Mia (resources/harnesses/models.txt). */
+    val models = mia.harness.ModelCatalog()
 
     /** Declares the model [name] uses: added as Co-Authored-By to the commits imported from now on. */
     fun setHarnessModel(name: String, model: mia.harness.ModelRef) {
@@ -581,7 +581,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     /** Families of models the agent of [p] can use: those of its harness, or all of them in desktop mode. */
     fun modelFamiliesOf(p: Project): List<String> = when {
-        p.isolation == Isolation.WindowsUser -> models.read().families.keys.toList()
+        p.isolation == Isolation.WindowsUser -> models.families.keys.toList()
         else -> p.harness?.name?.let { h -> runCatching { harnesses.get(h).descriptor.modelFamilies }.getOrNull() }.orEmpty()
     }
 

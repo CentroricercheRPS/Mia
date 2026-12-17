@@ -362,8 +362,8 @@ already crediting the same address is not added twice. Shell-only sessions credi
 model is declared per project (`model` in its file), chosen from every family.
 
 Each harness lists the **model families** it can use (`modelFamilies`, e.g. agy: `[gemini, claude, gpt]`). The
-models of each family are in `~/.mia/models.txt`, a plain text file you keep up to date by hand: Mia creates it
-from its built-in list the first time and never rewrites it.
+models of each family are listed in `src/main/resources/harnesses/models.txt`, part of the sources like the
+descriptors: new models are added there, and reach users with the next Mia build.
 
 ```
 [claude] noreply@anthropic.com      # a family and the email of all its models
@@ -390,7 +390,7 @@ stateDir: /home/mia/.my-agent
 sessions: [sessions/, history.jsonl]   # per-project data inside stateDir ("/" = directory)
 resumeArgs: [--continue]              # resumes the last conversation (only if it is per project)
 minVersion: "2.0.0"                   # optional: older versions belong to a package it no longer installs
-modelFamilies: [claude, gpt]          # families in ~/.mia/models.txt, for Harnesses → Model (Co-Authored-By)
+modelFamilies: [claude, gpt]          # families in models.txt, for Harnesses → Model (Co-Authored-By)
 ```
 
 ## What Mia does NOT cover

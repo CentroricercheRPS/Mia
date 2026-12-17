@@ -104,8 +104,8 @@ data class HarnessDescriptor(
      */
     val minVersion: String? = null,
     /**
-     * Model families the harness can use (claude, gpt, gemini…): the models of each are listed in ~/.mia/models.txt,
-     * which the user keeps up to date. The model declared for the harness (Harnesses screen) is credited on the
+     * Model families the harness can use (claude, gpt, gemini…): the models of each are listed in models.txt next to
+     * the descriptors. The model declared for the harness (Harnesses screen) is credited on the
      * commits Mia imports as "Co-Authored-By: <name> <email>".
      */
     val modelFamilies: List<String> = emptyList(),

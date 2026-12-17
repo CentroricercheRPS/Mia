@@ -357,11 +357,16 @@ class ReviewScreen(ui: Ui, private val name: String) : Screen(ui), SessionOwner 
     }
 
     private fun finish() {
-        ui.background({ mia.isRunning(p) }, onError = { ui.backTo { s -> s is ProjectScreen || s is HomeScreen } }) { running ->
-            val goBack = {
+        // the check and the stop run in the background: if meanwhile the user left the review (Esc, Back), stay where
+        // they are. Navigating then used to replace the project list with the project, leaving nothing to go back to.
+        val goBack = {
+            if (ui.isOpen(this)) {
                 if (ui.app.isBackendReady) ui.backTo { s -> s is ProjectScreen || s is HomeScreen }
-                if (!ui.hasProjectScreen()) ui.replace(ProjectScreen(ui, p.name))
+                if (!ui.hasProjectScreen()) ui.push(ProjectScreen(ui, p.name))
             }
+        }
+        ui.message("Checking the containers…")
+        ui.background({ mia.isRunning(p) }, onError = { goBack() }) { running ->
             if (!running || midSession) goBack()
             else ui.confirm("Containers", "Stop the session containers? The working copies stay in the volumes.", yes = "Stop", no = "Leave running") { stop ->
                 if (stop) ui.background({ pr -> mia.down(p, pr) }) { goBack() } else goBack()

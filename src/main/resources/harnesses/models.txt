@@ -1,7 +1,8 @@
 # Models Mia proposes when you declare which model a harness uses (Harnesses -> Model).
 # The declared model is credited on every commit Mia imports: Co-Authored-By: <model> <email>
 #
-# Edit this file by hand to follow new releases: Mia reads it every time.
+# Part of Mia's sources, like the harness descriptors: update it here when new models come out
+# (GeneratorTest checks that it parses and covers every family the descriptors use).
 # A family starts with "[name] email"; every model below it uses that email.
 # A model line can also give its own: Name <noreply@company.com>
 # Each harness lists the families it can use (modelFamilies in its descriptor).
@@ -15,6 +16,12 @@ Claude Opus 4.5
 Claude Sonnet 4.5
 
 [gpt] noreply@openai.com
+GPT-6.3 Astra
+GPT-6.2 Astra
+GPT-6.2 Sol
+GPT-6.1 Sol
+GPT-6.1 Terra
+GPT-6 Luna
 GPT-5.1
 GPT-5.1-Codex
 GPT-5
@@ -22,20 +29,27 @@ GPT-5-Codex
 GPT-OSS 120B
 
 [gemini] noreply@google.com
+Gemini 4 Hydrogen
+Gemini 4 Carbon
+Gemini 4 Neon
 Gemini 3 Pro
 Gemini 2.5 Pro
 
 [grok] noreply@x.ai
+Grok 4.7
 Grok 4
 Grok Code Fast 1
 
 [kimi] noreply@moonshot.ai
+Kimi K3.1 Pro
 Kimi K2 Thinking
 Kimi K2
 
 [qwen] noreply@alibaba.com
+Qwen4-Max
 Qwen3-Coder
 
 [deepseek] noreply@deepseek.com
+DeepSeek-V4.1-Flash-1214
 DeepSeek-V3.2
 DeepSeek-V3.1

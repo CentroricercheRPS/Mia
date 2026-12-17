@@ -57,7 +57,6 @@ class HarnessScreen(ui: Ui) : Screen(ui) {
         val g = mia.global
         info.text = "Active: " + (g.harnessVersions.entries.joinToString { "${it.key} ${it.value}" }.ifEmpty { "none yet" }) +
             "\nModels (Co-Authored-By on imported commits): " + (g.harnessModels.entries.joinToString { "${it.key} ${it.value.name}" }.ifEmpty { "none declared" }) +
-            "\nModel list, edited by hand: ${mia.models.file}" +
             "\nInstall mirror: " + (g.harnessMirror ?: "none (public npm and PyPI registries)")
         ui.background({ mia.harnessStore.installed() }, onError = { list.items = emptyList() }) { list.items = it }
     }
@@ -130,7 +129,7 @@ class HarnessScreen(ui: Ui) : Screen(ui) {
         ui.choose("Model of which harness?", all, { d -> d.title + "  (${d.name})" + (mia.global.harnessModels[d.name]?.let { "  · ${it.name}" } ?: "") }) { pickModel(it) }
     }
 
-    /** The models of the harness's families, from ~/.mia/models.txt: the user adds new ones there by hand. */
+    /** The models of the harness's families, from the list built into Mia. */
     private fun pickModel(d: HarnessDescriptor) {
         chooseModel(d.title, d.modelFamilies, mia.global.harnessModels[d.name]) { save(d, it) }
     }

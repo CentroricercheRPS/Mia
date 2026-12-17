@@ -107,4 +107,39 @@ class TuiSmokeTest {
         assertTrue(texts.any { it.contains("Install codex") }, "buttons: $texts")
         assertTrue(texts.any { it.contains("shell only") }, "buttons: $texts")
     }
+
+    @Test
+    fun `leaving the review while its containers check runs does not strand the project screen`() {
+        val app = App("Mia", Ui.theme("dark"), AppConfig(backend = BackendPreference.Text))
+        val ui = Ui(app, mia)
+        val backend = Offscreen.textBackend(140, 40)
+        val root = ui.rootWidget(HomeScreen(ui))
+        ui.push(ProjectScreen(ui, "demo"))
+        val review = ReviewScreen(ui, "demo")
+        ui.push(review)
+        Offscreen.render(app, backend, root)
+        @Suppress("UNCHECKED_CAST")
+        val queue = App::class.java.getDeclaredField("queue").apply { isAccessible = true }.get(app) as java.util.concurrent.LinkedBlockingQueue<Any>
+        fun drain() = repeat(20) {
+            Thread.sleep(25)
+            while (true) {
+                when (val x = queue.poll() ?: break) {
+                    is Runnable -> x.run()
+                    is dev.billionaire.core.Event -> app.dispatch(x)
+                }
+            }
+            Offscreen.render(app, backend)
+        }
+        drain()
+        while (app.dialogOpen) { app.dispatch(KeyEvent(Key.Escape, 0, false, false, false)); drain() }
+        // Done, then back to the project list before the check of the containers ends
+        ReviewScreen::class.java.getDeclaredMethod("finish").apply { isAccessible = true }.invoke(review)
+        ui.back()
+        ui.back()
+        drain()
+        assertEquals("Mia · Projects", app.title, "the late check must not reopen the project over the list")
+        ui.push(ProjectScreen(ui, "demo"))
+        ui.back()
+        assertEquals("Mia · Projects", app.title)
+    }
 }
