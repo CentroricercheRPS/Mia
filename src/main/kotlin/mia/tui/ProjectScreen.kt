@@ -29,6 +29,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
+    override val projectName get() = name
     override val title get() = "Project $name"
     private var p: Project = mia.store.load(name)
     private lateinit var stateLabel: Label

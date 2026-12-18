@@ -44,6 +44,8 @@ abstract class Screen(val ui: Ui) {
     abstract val title: String
     abstract fun build(): Widget
     open fun onShow() {}
+    /** The project this screen belongs to: shown in the terminal title, so several Mia windows can be told apart. */
+    open val projectName: String? get() = (this as? SessionOwner)?.project
     val app: App get() = ui.app
     val mia: Mia get() = ui.mia
 }
@@ -118,12 +120,15 @@ class Ui(val app: App, val mia: Mia) {
         w.height = Dim.Fill()
         w.bind("Escape") { back() }
         content.add(w)
-        app.title = "Mia · ${s.title}"
+        app.title = terminalTitle()
         status.message = s.title
         status.messageStyle = LabelStyle.Muted
         app.requestLayout()
         app.post { app.focusNext(); s.onShow() }
     }
+
+    /** "<project> · Mia" inside a project (the name first: tabs cut the end), else "Mia". */
+    fun terminalTitle(): String = stack.asReversed().firstNotNullOfOrNull { it.projectName }?.let { "$it · Mia" } ?: "Mia"
 
     fun message(text: String, style: LabelStyle = LabelStyle.Muted) {
         status.message = text

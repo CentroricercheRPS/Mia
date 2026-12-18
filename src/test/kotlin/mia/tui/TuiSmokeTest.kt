@@ -137,9 +137,12 @@ class TuiSmokeTest {
         ui.back()
         ui.back()
         drain()
-        assertEquals("Mia · Projects", app.title, "the late check must not reopen the project over the list")
+        assertFalse(ui.hasProjectScreen(), "the late check must not reopen the project over the list")
+        assertEquals("Mia", app.title)
         ui.push(ProjectScreen(ui, "demo"))
+        assertEquals("demo · Mia", app.title, "the terminal title names the project")
         ui.back()
-        assertEquals("Mia · Projects", app.title)
+        assertFalse(ui.hasProjectScreen())
+        assertEquals("Mia", app.title)
     }
 }

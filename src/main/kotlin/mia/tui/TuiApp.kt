@@ -1,6 +1,7 @@
 package mia.tui
 
 import dev.billionaire.App
+import dev.billionaire.terminal.TerminalTitle
 import mia.Mia
 
 /**
@@ -31,9 +32,12 @@ object TuiApp {
                     println()
                     println("── Mia · ${exit.project.name}: ${exit.command.joinToString(" ")} in the agent. Exit the harness to return to Mia. ──")
                     println()
+                    // the TUI is closed meanwhile: keep the project in the tab title; the harness may set its own
+                    print(TerminalTitle.PUSH + TerminalTitle.sequence("${exit.project.name} · ${exit.command.first()} · Mia")); System.out.flush()
                     val code = runCatching { mia.runInteractive(exit.project, exit.command) }.getOrElse {
                         println("Launch failed: ${it.message}"); 1
                     }
+                    print(TerminalTitle.POP); System.out.flush()
                     mia.log(exit.project, "interactive session '${exit.command.first()}' ended (exit code $code)")
                     route = exit.after
                 }
