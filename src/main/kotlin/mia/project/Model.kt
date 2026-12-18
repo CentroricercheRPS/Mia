@@ -69,6 +69,42 @@ data class Mirror(
     val url: String? = null,
 )
 
+/**
+ * GitHub Packages (Maven) reached through the project's gateway: the token stays in the gateway, never in the agent.
+ * [repos] are "OWNER/REPO"; [maven] maps Maven repository ids (as in the pom) to one of them.
+ */
+@Serializable
+data class GitHubPackages(
+    val repos: List<String> = emptyList(),
+    val maven: Map<String, String> = emptyMap(),
+    /** Properties of ~/.gradle/gradle.properties holding the user and the token (only these two are read). */
+    val userProperty: String = "gh_user",
+    val tokenProperty: String = "gh_token",
+) {
+    val enabled: Boolean get() = repos.isNotEmpty()
+
+    /** Maven ids to route to the gateway: the configured ones, or "github" for a single repository. */
+    val mavenMirrors: Map<String, String>
+        get() = maven.ifEmpty { repos.singleOrNull()?.let { mapOf("github" to it) }.orEmpty() }
+
+    companion object {
+        private val repoRe = Regex("""^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$""")
+        private val idRe = Regex("""^[A-Za-z0-9._-]{1,64}$""")
+        private val propRe = Regex("""^[A-Za-z0-9._-]{1,64}$""")
+
+        fun validRepo(r: String): Boolean = repoRe.matches(r) && !r.substringAfter('/').let { it == "." || it == ".." }
+
+        fun problems(g: GitHubPackages): List<String> = buildList {
+            g.repos.filterNot(::validRepo).forEach { add("'$it' is not OWNER/REPO") }
+            g.maven.forEach { (id, r) ->
+                if (!idRe.matches(id)) add("'$id' is not a valid Maven repository id")
+                if (g.repos.none { it.equals(r, ignoreCase = true) }) add("Maven id '$id' points to $r, which is not in the list")
+            }
+            if (!propRe.matches(g.userProperty) || !propRe.matches(g.tokenProperty)) add("Invalid property names")
+        }
+    }
+}
+
 @Serializable
 data class StackSelection(val name: String, val version: String? = null)
 
@@ -105,6 +141,7 @@ data class Project(
     val network: NetworkConfig = NetworkConfig(),
     val resources: Resources = Resources(),
     val mirror: Mirror = Mirror(),
+    val githubPackages: GitHubPackages = GitHubPackages(),
     val agentUid: Int = 10001,
     val agentGid: Int = 10001,
     val gitAuthorName: String = "Mia (agent)",

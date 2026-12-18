@@ -32,6 +32,7 @@ import mia.harness.Domains
 import mia.project.FolderBinding
 import mia.project.GitMode
 import mia.project.HarnessRef
+import mia.project.GitHubPackages
 import mia.project.Mirror
 import mia.project.NetworkConfig
 import mia.project.NetworkMode
@@ -66,6 +67,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
     private lateinit var mem: dev.billionaire.widgets.Slider
     private lateinit var resLabel: Label
     private lateinit var mirror: TextField
+    private lateinit var packages: TextArea
     private lateinit var summary: Label
     internal lateinit var tabView: dev.billionaire.widgets.TabView
     private val harnessNames = listOf<String?>(null) + mia.harnesses.all().map { it.descriptor.name }
@@ -161,6 +163,13 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
                 ) { wrap = true }
                 label("Extra domains (one per line; .example.com includes subdomains):")
                 extraDomains = textArea(existing?.network?.extraDomains?.joinToString("\n") ?: "") { height = Dim.Fill() }
+                label(
+                    "GitHub Packages (Maven), one OWNER/REPO per line, optionally followed by the Maven repository id: downloads go through a gateway " +
+                        "that adds your token, read from ~/.gradle/gradle.properties (gh_user, gh_token). The token never enters the sandbox; " +
+                        "the agent can read only the repositories listed here.",
+                    LabelStyle.Muted,
+                ) { wrap = true }
+                packages = textArea(existing?.githubPackages?.let { g -> g.repos.joinToString("\n") { r -> r + (g.maven.entries.firstOrNull { it.value.equals(r, true) }?.let { " ${it.key}" } ?: "") } } ?: "") { height = Dim.Fixed(4) }
             }
             tab("6 Resources", spacing = 1, padding = PAD) {
                 val r = existing?.resources ?: Resources()
@@ -268,8 +277,19 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
             network = NetworkConfig(if (netRadio.selected == 1) NetworkMode.OpenLogged else NetworkMode.Allowlist, domains),
             resources = base.resources.copy(cpus = cpu.value.toInt(), memoryGb = mem.value.toInt()),
             mirror = Mirror(mirror.text.trim().ifEmpty { null }),
+            githubPackages = parsePackages(base.githubPackages),
             isolation = isoRadio?.let { if (it.selected == 1) Isolation.WindowsUser else Isolation.Container } ?: base.isolation,
         )
+    }
+
+    /** "OWNER/REPO [maven-id]" per line; the property names are kept from the project (editable in project.yaml). */
+    private fun parsePackages(base: GitHubPackages): GitHubPackages {
+        val lines = packages.text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        val repos = lines.map { it.split(Regex("\\s+"))[0] }.distinct()
+        val maven = lines.mapNotNull { l -> l.split(Regex("\\s+")).takeIf { it.size >= 2 }?.let { it[1] to it[0] } }.toMap()
+        val g = base.copy(repos = repos, maven = maven)
+        GitHubPackages.problems(g).firstOrNull()?.let { throw MiaException("GitHub Packages: $it") }
+        return g
     }
 
     private fun summaryText(): String = try {
@@ -288,6 +308,7 @@ class WizardScreen(ui: Ui, private val existing: Project?) : Screen(ui) {
             }
             appendLine("Harness    ${p.harness?.name?.let { "$it (default, can change at each start)" } ?: "chosen at start"}")
             appendLine("Network    ${p.network.mode.label}")
+            if (p.githubPackages.enabled) appendLine("Packages   ${p.githubPackages.repos.joinToString()} through the gateway (token from ${mia.packagesCredentials.gradleProperties})")
             appendLine("Resources  ${p.resources.cpus} CPU, ${p.resources.memoryGb} GB")
             appendLine("User       mia (UID ${p.agentUid}), unprivileged")
             appendLine()

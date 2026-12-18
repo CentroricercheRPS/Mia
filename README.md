@@ -271,6 +271,31 @@ network it also checks that requests end up in the log.
   allowlist mode knowing what is really needed.
 - In both modes, protocols that do not go through an HTTP proxy (git over ssh, raw TCP) do not work.
 
+### GitHub Packages
+
+GitHub Packages needs a token even to read, and anything the agent runs could read a token placed in the sandbox.
+List the repositories in the project (wizard, **Network** tab: one `OWNER/REPO` per line, optionally followed by
+the Maven repository id used in the pom) and the agent downloads them through a **gateway** instead:
+
+- The gateway is a small nginx service on the project's internal network. It forwards **reads** (GET/HEAD) of the
+  listed repositories to `maven.pkg.github.com`, adding the token; anything else gets 403, uploads included. It also
+  follows GitHub's redirects to the download servers itself, so no other domain is opened.
+- The token comes from your own `~/.gradle/gradle.properties` (or `$GRADLE_USER_HOME`): Mia reads only
+  `gh_user` and `gh_token` (other names: `userProperty` / `tokenProperty` in `project.yaml`), or `GITHUB_ACTOR` /
+  `GITHUB_TOKEN`. Nothing else in that file leaves the host. While a session runs, the two values sit in
+  `~/.mia/projects/<p>/run/github-packages` (readable only by you), mounted as a compose secret in the gateway
+  alone; the file is emptied when the session stops. The agent never gets the token, nor your `gradle.properties`.
+- Gradle is routed by an init script (`~/.gradle/init.d/mia-packages.gradle` in the agent) that points every
+  `https://maven.pkg.github.com/...` repository to the gateway; Maven by a mirror for the listed repository ids
+  (`github` by default for a single repository). The project's own files are not changed.
+- **Test token** on the project screen checks from the host that GitHub accepts the credentials; **Packages log**
+  shows what the agent downloaded. Verify checks that the agent has no secrets, that the gateway refuses other
+  repositories and uploads, and warns if `maven.pkg.github.com` is also in the allowlist.
+
+What it does not cover: through the gateway the agent can read everything the token reaches **in the listed
+repositories**. Prefer a token of a machine user with only `read:packages`. npm packages and desktop mode are not
+supported yet.
+
 ## What the agent has
 
 There is **one agent image** for all projects: Ubuntu 24.04 with the tools a development agent reaches for (bash,

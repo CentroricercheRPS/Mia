@@ -8,6 +8,7 @@ PROBE_INSTALL_ONLY="@@PROBE_INSTALL_ONLY@@"
 HARNESS_BIN="@@HARNESS_BIN@@"
 POLICY_FILES="@@POLICY_FILES@@"
 AGENT_PATHS="@@AGENT_PATHS@@"
+PACKAGES_REPO="@@PACKAGES_REPO@@"
 
 ok=0; fail=0; warn=0
 pass() { printf 'OK|%s\n' "$1"; ok=$((ok+1)); }
@@ -53,6 +54,24 @@ else
   pass "No DNS resolution of external names"
 fi
 
+
+# --- GitHub Packages gateway (only when the project lists repositories)
+if [ -n "$PACKAGES_REPO" ]; then
+  gw=http://packages:8080
+  [ -e /run/secrets ] && ko "/run/secrets is visible in the agent: the gateway's token could be read" \
+                      || pass "No secrets mounted in the agent"
+  c=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "$gw/health" 2>/dev/null)
+  [ "$c" = "200" ] && pass "GitHub Packages gateway reachable" || ko "GitHub Packages gateway not reachable (HTTP $c)"
+  c=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 "$gw/maven/mia-not-listed/none/x.pom" 2>/dev/null)
+  [ "$c" = "403" ] && pass "Gateway refuses repositories not listed (403)" || ko "Gateway answered $c for a repository not listed"
+  c=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 10 -X PUT --data x "$gw/maven/$PACKAGES_REPO/x.pom" 2>/dev/null)
+  [ "$c" = "403" ] && pass "Gateway refuses uploads (403)" || ko "Gateway answered $c to an upload"
+  if [ "$MODE" = "allowlist" ]; then
+    c=$(connect_code maven.pkg.github.com)
+    [ "$c" = "403" ] && pass "maven.pkg.github.com only through the gateway" \
+                     || warn "maven.pkg.github.com reachable directly (CONNECT $c): it is in the allowlist"
+  fi
+fi
 # --- User and privileges
 [ "$(id -un)" = "mia" ] && [ "$(id -u)" = "$EXPECTED_UID" ] && pass "User mia (UID $EXPECTED_UID)" \
   || ko "Unexpected user: $(id -un) UID $(id -u) (expected mia UID $EXPECTED_UID)"

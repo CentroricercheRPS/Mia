@@ -45,7 +45,11 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** Mia services used by the TUI and the direct commands. No dependency on the terminal. */
-class Mia(val home: MiaHome = MiaHome.default()) {
+class Mia(
+    val home: MiaHome = MiaHome.default(),
+    /** GitHub Packages credentials for the gateways, read from the user's gradle.properties at session start. */
+    val packagesCredentials: mia.packages.PackagesCredentials = mia.packages.PackagesCredentials(),
+) {
     val store = ProjectStore(home)
     val locks = mia.project.ProjectLocks { home.projectDir(it) }
 
@@ -74,7 +78,11 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         return regen(p)
     }
 
-    fun regen(p: Project): List<String> = generator.write(p, paths(p))
+    fun regen(p: Project): List<String> = generator.write(p, paths(p)).also {
+        // compose refers to the gateway's secret file: it must exist (empty outside a session)
+        val secret = paths(p).githubPackagesSecret
+        if (p.githubPackages.enabled && !secret.exists()) runCatching { packagesCredentials.write(null, secret) }
+    }
 
     fun validateFolder(f: FolderBinding): List<String> {
         val warn = ArrayList<String>()
@@ -179,7 +187,8 @@ class Mia(val home: MiaHome = MiaHome.default()) {
 
     /** Builds the project's images only if their tag (a hash of the build context) does not exist yet. */
     private fun buildImages(p: Project, progress: Progress, compose: Compose = compose(p)) {
-        val images = mapOf("agent" to generator.agentImage(p), "proxy" to Generator.PROXY_IMAGE)
+        val images = mapOf("agent" to generator.agentImage(p), "proxy" to Generator.PROXY_IMAGE) +
+            (if (p.githubPackages.enabled) mapOf(mia.packages.PackagesGateway.HOST to mia.packages.PackagesGateway.IMAGE) else emptyMap())
         val code = compose.buildMissing(images) { progress.step(it) }
         if (code != 0) throw MiaException("Image build failed (exit code $code). Check the output.")
     }
@@ -331,6 +340,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     /** Builds and starts the containers, then verifies the sandbox. */
     fun up(p: Project, progress: Progress): VerifyResult {
         regen(p)
+        preparePackages(p)
         harnessStore.ensure()
         p.harness?.let { h ->
             val d = harnesses.get(h.name).descriptor
@@ -448,6 +458,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     fun down(p: Project, progress: Progress = Progress {}) {
         if (p.isolation == Isolation.WindowsUser) return
         compose(p).down { progress.step(it) }
+        packagesCredentials.clear(paths(p).githubPackagesSecret)
     }
 
     // ------------------------------------------------------------------ verification
@@ -488,6 +499,49 @@ class Mia(val home: MiaHome = MiaHome.default()) {
     }
 
     fun proxyEntries(p: Project) = ProxyLog.parse(proxyLogText(p))
+
+    // ------------------------------------------------------------------ GitHub Packages gateway
+
+
+    /**
+     * Puts the GitHub Packages credentials where the project's gateway reads them (a compose secret), or empties
+     * that file when the project lists no repositories. Compose needs the file to exist either way.
+     */
+    private fun preparePackages(p: Project) {
+        val file = paths(p).githubPackagesSecret
+        val g = p.githubPackages
+        if (!g.enabled) {
+            if (file.exists()) packagesCredentials.clear(file)
+            return
+        }
+        mia.project.GitHubPackages.problems(g).firstOrNull()?.let { throw MiaException("GitHub Packages: $it.") }
+        val (c, where) = packagesCredentials.read(g)
+        if (c == null) throw MiaException("GitHub Packages: $where. The gateway needs them to download ${g.repos.joinToString()}.")
+        packagesCredentials.write(c, file)
+    }
+
+    /** Doctor lines for the GitHub Packages credentials: found or not, and where (never the values). */
+    fun packagesDoctor(): List<DoctorItem> {
+        val using = store.list().filter { it.githubPackages.enabled }
+        return using.map { p ->
+            val (c, where) = packagesCredentials.read(p.githubPackages)
+            DoctorItem(c != null, if (c != null) "GitHub Packages for ${p.name}: credentials found in $where" else "GitHub Packages for ${p.name}: $where")
+        }
+    }
+
+    /** Checks the credentials of [p] against GitHub from the host. */
+    fun testPackages(p: Project): String {
+        val g = p.githubPackages
+        val (c, where) = packagesCredentials.read(g)
+        c ?: throw MiaException(where)
+        return packagesCredentials.test(c, g.repos.first())
+    }
+
+    fun packagesLogText(p: Project): String {
+        val vol = Volumes.packagesLog(p.name)
+        if (!Docker.volumeExists(vol)) return ""
+        return helper.run(listOf(SyncHelper.Mount(vol, "/log", true)), listOf("cat", "/log/access.log"), SyncHelper.Privilege.Read).out
+    }
 
     fun domainReport(p: Project, since: LocalDateTime? = null): List<DomainStat> = ProxyLog.report(proxyEntries(p), since)
 
@@ -692,6 +746,7 @@ class Mia(val home: MiaHome = MiaHome.default()) {
         val git = runCatching { Proc.run(listOf("git", "--version")) }.getOrNull()
         out += DoctorItem(git?.ok == true, if (git?.ok == true) git.out.trim() else "git not found: it is needed to bring back the agent's commits")
         if (Os.isWindows) out += desktopDoctor()
+        out += packagesDoctor()
         out += vscodeSettings()
         return out
     }

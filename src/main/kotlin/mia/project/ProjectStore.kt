@@ -83,4 +83,8 @@ class ProjectPaths(val dir: File) {
     fun manifest(folder: String) = File(state, "$folder.manifest.json")
     fun gitBase(folder: String) = File(state, "$folder.git-base.json")
     fun work(folder: String) = File(state, "work-$folder").apply { mkdirs() }
+
+    /** Files that exist only while a session runs (e.g. the GitHub Packages credentials for the gateway). */
+    val run = File(dir, "run")
+    val githubPackagesSecret = File(run, "github-packages")
 }

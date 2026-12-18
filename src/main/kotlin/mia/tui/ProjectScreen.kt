@@ -64,6 +64,10 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
                     button("&Remove") { allowList.selectedItem?.let { removeDomain(it) } }
                     button("&Domain report", ButtonVariant.Primary) { ui.push(DomainReportScreen(ui, p.name, null)) }
                     button("Proxy &log") { showProxyLog() }
+                    if (p.githubPackages.enabled) {
+                        button("Pac&kages log") { showPackagesLog() }
+                        button("&Test token") { testPackages() }
+                    }
                 }
             }
             tab("Sessions", spacing = 1, padding = PAD) {
@@ -137,6 +141,17 @@ class ProjectScreen(ui: Ui, private val name: String) : Screen(ui) {
 
     private fun showProxyLog() {
         ui.background({ mia.proxyLogText(p) }) { text -> ui.showText("Proxy log · ${p.name}", text.ifBlank { "The log is empty." }.lines().takeLast(2000).joinToString("\n")) }
+    }
+
+    private fun showPackagesLog() {
+        ui.background({ mia.packagesLogText(p) }) { text ->
+            ui.showText("GitHub Packages gateway log · ${p.name}", text.ifBlank { "The log is empty: the gateway runs only during a session." }.lines().takeLast(2000).joinToString("\n"))
+        }
+    }
+
+    /** Checks from the host that GitHub accepts the credentials the gateway will use (never shown). */
+    private fun testPackages() {
+        ui.background({ mia.testPackages(p) }) { ui.alert("GitHub Packages", it) }
     }
 
     // ------------------------------------------------------------------ containers
